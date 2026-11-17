@@ -1,6 +1,9 @@
+import Link from "next/link";
+import { ArrowRight, Route, ShieldCheck, Split } from "lucide-react";
 import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
 import { listAirports, searchFlights } from "@/lib/api";
+import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
 
 type RawParams = Record<string, string | string[] | undefined>;
@@ -32,69 +35,180 @@ function parse(sp: RawParams): SearchParams | null {
   };
 }
 
+const STARTERS = [
+  { from: "JFK", fromCity: "New York", to: "DEL", toCity: "Delhi" },
+  { from: "LHR", fromCity: "London", to: "SYD", toCity: "Sydney" },
+  { from: "GRU", fromCity: "São Paulo", to: "FRA", toCity: "Frankfurt" },
+  { from: "SEA", fromCity: "Seattle", to: "MIA", toCity: "Miami" },
+];
+
+const STEPS = [
+  {
+    icon: Route,
+    title: "We scan the airports along your way",
+    body: "Not a fixed list of mega-hubs: any airport close to your flight path that has flights on both sides.",
+  },
+  {
+    icon: Split,
+    title: "We pair two separate tickets",
+    body: "Same-day connections with hours to spare, or a stop of one to three nights if you want a free extra city.",
+  },
+  {
+    icon: ShieldCheck,
+    title: "You see the saving and the risk",
+    body: "Every option is priced against the regular fare and scored for how safe the connection is, before you pay.",
+  },
+];
+
 // Rendered on the server for every request: results arrive in the initial HTML.
 export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<RawParams> }) {
   const query = parse(await searchParams);
   const [airports, outcome] = await Promise.all([listAirports(), query ? searchFlights(query) : null]);
-  const today = new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const today = now.toISOString().slice(0, 10);
+  const inFourWeeks = new Date(now.getTime() + 28 * 864e5).toISOString().slice(0, 10);
+  const sandbox = outcome?.ok ? outcome.data.meta.inventory_source === "mock" : false;
 
   return (
-    <main className="container max-w-5xl space-y-8 py-8 sm:py-12">
-      <header className="space-y-2">
-        <p className="text-sm font-semibold uppercase tracking-widest text-accent">Splicer.ai</p>
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">Two tickets can cost less than one.</h1>
-        <p className="max-w-2xl text-muted-foreground">
-          We search the airports along your route, pair separate flights with enough time to connect, and show
-          what you save against the regular fare — with the connection risk scored up front.
-        </p>
-      </header>
+    <>
+      <div className={cn("hero-bg text-white", query ? "pb-28" : "pb-36 sm:pb-40")}>
+        <nav className="container flex items-center justify-between py-5">
+          <Link href="/" className="flex items-center gap-2 font-display text-xl font-bold tracking-tight">
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-lime text-ink">
+              <Split className="h-4 w-4" aria-hidden />
+            </span>
+            splicer<span className="text-lime">.ai</span>
+          </Link>
+          <div className="flex items-center gap-4 text-sm text-white/70">
+            {!query && (
+              <a href="#how" className="hidden hover:text-white sm:inline">
+                How it works
+              </a>
+            )}
+            {sandbox && (
+              <span className="rounded-full border border-white/20 px-3 py-1 text-xs">
+                <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-400 align-middle" />
+                Simulated prices
+              </span>
+            )}
+          </div>
+        </nav>
 
-      <SearchBar
-        key={JSON.stringify(query)}
-        airports={airports}
-        initial={query ?? {}}
-        minDate={today}
-      />
-
-      {outcome && !outcome.ok && (
-        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
-          {outcome.error}
-        </p>
-      )}
-
-      {outcome?.ok && query && (
-        <div className="space-y-10">
-          {outcome.data.meta.inventory_source === "mock" && (
-            <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
-              Showing simulated flights and prices. Connect a Duffel API token to search live inventory.
-            </p>
+        <header className={cn("container", query ? "pt-2" : "pt-10 sm:pt-16")}>
+          {query ? (
+            <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
+              Two tickets can cost <span className="text-lime">less than one.</span>
+            </h1>
+          ) : (
+            <div className="max-w-3xl">
+              <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-white/80">
+                <span className="h-1.5 w-1.5 rounded-full bg-lime" /> Self-transfer fares, with the risk scored up front
+              </p>
+              <h1 className="font-display text-5xl font-bold leading-[0.95] tracking-tight sm:text-7xl">
+                Two tickets can cost <span className="text-lime">less than one.</span>
+              </h1>
+              <p className="mt-6 max-w-xl text-lg text-white/70">
+                We find the airport along your route where splitting the trip into two separate tickets beats the
+                regular fare — and tell you how safe the connection is.
+              </p>
+            </div>
           )}
-          <DirectionResults
-            title="Outbound"
-            result={outcome.data.outbound}
-            passengers={query.passengers}
-            sandbox={outcome.data.meta.inventory_source === "mock"}
-            searchId={outcome.data.meta.search_id}
-          />
-          {outcome.data.inbound && (
+        </header>
+      </div>
+
+      <main className="container -mt-20 space-y-10 pb-20">
+        <SearchBar key={JSON.stringify(query)} airports={airports} initial={query ?? {}} minDate={today} />
+
+        {outcome && !outcome.ok && (
+          <p role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+            {outcome.error}
+          </p>
+        )}
+
+        {outcome?.ok && query && (
+          <div className="space-y-14">
+            {sandbox && (
+              <p className="-mb-4 text-center text-xs text-muted-foreground">
+                These are simulated flights and prices. Live inventory needs a Duffel API token.
+              </p>
+            )}
             <DirectionResults
-              title="Return"
-              result={outcome.data.inbound}
+              title="Outbound"
+              result={outcome.data.outbound}
               passengers={query.passengers}
-              sandbox={outcome.data.meta.inventory_source === "mock"}
+              sandbox={sandbox}
               searchId={outcome.data.meta.search_id}
             />
-          )}
-        </div>
-      )}
+            {outcome.data.inbound && (
+              <DirectionResults
+                title="Return"
+                result={outcome.data.inbound}
+                passengers={query.passengers}
+                sandbox={sandbox}
+                searchId={outcome.data.meta.search_id}
+              />
+            )}
+          </div>
+        )}
 
-      {!outcome && (
-        <p className="text-sm text-muted-foreground">
-          Try New York (JFK) to Delhi (DEL), or Seattle (SEA) to Miami (MIA).
-        </p>
-      )}
-    </main>
+        {!outcome && (
+          <>
+            <section aria-labelledby="starters">
+              <h2 id="starters" className="mb-3 text-sm font-semibold text-muted-foreground">
+                Not sure where to start? Try one, four weeks out
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {STARTERS.map((s) => (
+                  <Link
+                    key={s.from + s.to}
+                    href={`/?origin=${s.from}&destination=${s.to}&departure_date=${inFourWeeks}`}
+                    className="group rounded-3xl border bg-card p-5 shadow-lift transition-all hover:-translate-y-1 hover:bg-ink hover:text-white hover:shadow-float"
+                  >
+                    <div className="flex items-center gap-2 font-mono text-sm font-semibold">
+                      {s.from}
+                      <span className="h-px flex-1 border-t border-dashed border-current opacity-40" />
+                      {s.to}
+                    </div>
+                    <div className="mt-3 font-display text-lg font-semibold leading-tight">
+                      {s.fromCity} to {s.toCity}
+                    </div>
+                    <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground group-hover:text-lime">
+                      Search this route <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-1" aria-hidden />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+
+            <section id="how" aria-labelledby="how-title" className="scroll-mt-8">
+              <h2 id="how-title" className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+                How a splice works
+              </h2>
+              <ol className="mt-6 grid gap-4 md:grid-cols-3">
+                {STEPS.map((s, i) => (
+                  <li key={s.title} className="rounded-3xl border bg-card p-6 shadow-lift">
+                    <div className="flex items-center justify-between">
+                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ink text-lime">
+                        <s.icon className="h-5 w-5" aria-hidden />
+                      </span>
+                      <span className="font-mono text-sm text-muted-foreground">0{i + 1}</span>
+                    </div>
+                    <h3 className="mt-5 font-display text-xl font-semibold leading-snug">{s.title}</h3>
+                    <p className="mt-2 text-sm text-muted-foreground">{s.body}</p>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-6 rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">The trade-off, plainly:</span> with two separate tickets
+                you collect and re-check your bags, and the second airline won&apos;t wait if the first is late. That is
+                why every option carries a risk score.
+              </p>
+            </section>
+          </>
+        )}
+      </main>
+    </>
   );
 }

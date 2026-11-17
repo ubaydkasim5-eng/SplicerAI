@@ -56,8 +56,8 @@ export function UnlockPanel({
 
   if (result) {
     return (
-      <div className="space-y-2 rounded-md border p-3 text-xs">
-        <p className="font-medium">{result.message}</p>
+      <div className="space-y-3 rounded-2xl border border-white/15 bg-white/5 p-3 text-xs">
+        <p className="font-semibold text-lime">{result.message}</p>
         {result.legs.map((leg, i) => (
           <div key={leg.offer.id} className="space-y-1">
             <p className="font-semibold">
@@ -71,7 +71,7 @@ export function UnlockPanel({
                   href={l.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 font-semibold text-ink hover:bg-lime"
                 >
                   {l.provider_name} <ExternalLink className="h-3 w-3" aria-hidden />
                 </a>
@@ -80,7 +80,7 @@ export function UnlockPanel({
           </div>
         ))}
         {result.warnings.map((w) => (
-          <p key={w} className="text-muted-foreground">
+          <p key={w} className="text-white/60">
             {w}
           </p>
         ))}
@@ -90,14 +90,14 @@ export function UnlockPanel({
 
   const fee = itinerary.service_fee;
   return (
-    <div className="space-y-1">
-      <Button onClick={unlock} disabled={busy} variant="accent" className="w-full">
+    <div className="space-y-1.5">
+      <Button onClick={unlock} disabled={busy} variant="accent" className="h-12 w-full">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : fee > 0 ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
         {fee > 0 ? `Unlock route · ${money(fee, "USD")}` : "Get booking links"}
       </Button>
-      {sandbox && <p className="text-[11px] text-muted-foreground">Sandbox: no card is charged.</p>}
+      {sandbox && <p className="text-center text-[11px] text-white/50">Sandbox: no card is charged.</p>}
       {error && (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="rounded-lg bg-red-500/15 px-2 py-1.5 text-xs text-red-200">
           {error}
         </p>
       )}

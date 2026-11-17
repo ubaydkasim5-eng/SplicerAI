@@ -12,12 +12,17 @@ export function CheckoutPanel({
   itinerary,
   passengers,
   sandbox,
+  startOpen = false,
+  onClose,
 }: {
   itinerary: Itinerary;
   passengers: number;
   sandbox: boolean;
+  startOpen?: boolean;
+  onClose?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(startOpen);
+  const close = () => (onClose ? onClose() : setOpen(false));
   const [protect, setProtect] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CheckoutResult | null>(null);
@@ -77,7 +82,7 @@ export function CheckoutPanel({
 
   if (!sandbox) {
     return (
-      <p className="rounded-md bg-muted p-3 text-sm text-muted-foreground">
+      <p className="rounded-2xl bg-muted p-4 text-sm text-muted-foreground">
         Live checkout needs card collection (Stripe Elements) connected first. Booking is enabled on sandbox
         inventory only.
       </p>
@@ -86,7 +91,7 @@ export function CheckoutPanel({
 
   if (result?.status === "confirmed") {
     return (
-      <div className="rounded-md border border-risk-low/30 bg-risk-low/10 p-4 text-sm">
+      <div className="rounded-2xl border border-risk-low/30 bg-risk-low/10 p-4 text-sm">
         <p className="flex items-center gap-2 font-semibold text-risk-low">
           <CheckCircle2 className="h-4 w-4" /> Booked — {money(result.amount_charged, result.currency)} charged
         </p>
@@ -108,7 +113,8 @@ export function CheckoutPanel({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-3 rounded-md border bg-muted/40 p-4">
+    <form onSubmit={submit} className="mx-auto max-w-2xl space-y-4">
+      <h4 className="font-display text-lg font-semibold">Traveller details</h4>
       <p className="text-xs text-muted-foreground">
         Sandbox booking — no real tickets are issued and no card is charged.
         {passengers > 1 ? ` These details are used for all ${passengers} travellers.` : ""}
@@ -133,16 +139,16 @@ export function CheckoutPanel({
       </div>
 
       {quote && (
-        <label className="flex cursor-pointer items-start gap-3 rounded-md border bg-card p-3 text-sm">
+        <label className="flex cursor-pointer items-start gap-3 rounded-2xl border bg-card p-4 text-sm">
           <input
             type="checkbox"
-            className="mt-0.5 h-4 w-4 accent-[hsl(var(--accent))]"
+            className="mt-0.5 h-4 w-4 accent-[hsl(var(--ink))]"
             checked={protect}
             onChange={(e) => setProtect(e.target.checked)}
           />
           <span>
             <span className="flex items-center gap-1.5 font-medium">
-              <ShieldCheck className="h-4 w-4 text-accent" /> Missed-connection protection ·{" "}
+              <ShieldCheck className="h-4 w-4 text-risk-low" /> Missed-connection protection ·{" "}
               {money(quote.amount, quote.currency)}
             </span>
             <span className="text-muted-foreground">
@@ -164,7 +170,7 @@ export function CheckoutPanel({
       )}
 
       <div className="flex items-center justify-between gap-3">
-        <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(false)} disabled={busy}>
+        <Button type="button" variant="ghost" size="sm" onClick={close} disabled={busy}>
           Cancel
         </Button>
         <Button type="submit" variant="accent" disabled={busy}>

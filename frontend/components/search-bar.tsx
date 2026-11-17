@@ -2,25 +2,20 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeftRight, Loader2, Search } from "lucide-react";
+import { ArrowLeftRight, ArrowRight, Loader2, Minus, Plus } from "lucide-react";
+import { AirportField, resolveAirport } from "@/components/airport-field";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { COUNTRIES } from "@/lib/countries";
 import { cn } from "@/lib/utils";
 import type { Airport, SearchParams } from "@/lib/types";
 
 const STOP_CHOICES = [
-  { value: "any", label: "Any length", hint: "recommended" },
+  { value: "any", label: "Any" },
   { value: "0", label: "Same day" },
   { value: "1", label: "Next day" },
   { value: "2", label: "2 days" },
   { value: "3", label: "3 days" },
 ];
-
-/** Accepts "JFK" or a datalist pick like "JFK — New York". */
-function toIata(value: string) {
-  return value.trim().slice(0, 3).toUpperCase();
-}
 
 export function SearchBar({
   airports,
@@ -37,27 +32,31 @@ export function SearchBar({
   const [destination, setDestination] = useState(initial.destination ?? "");
   const [departure, setDeparture] = useState(initial.departure_date ?? "");
   const [returning, setReturning] = useState(initial.return_date ?? "");
-  const [passengers, setPassengers] = useState(String(initial.passengers ?? 1));
+  const [passengers, setPassengers] = useState(initial.passengers ?? 1);
   const [stop, setStop] = useState(initial.stop_nights?.length === 1 ? String(initial.stop_nights[0]) : "any");
   const [nationality, setNationality] = useState(initial.nationality ?? "");
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const o = toIata(origin);
-    const d = toIata(destination);
-    if (!/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d)) return setError("Enter 3-letter airport codes, e.g. JFK.");
+    const o = resolveAirport(airports, origin);
+    const d = resolveAirport(airports, destination);
+    if (!o) return setError("Choose where you're flying from.");
+    if (!d) return setError("Choose where you're flying to.");
     if (o === d) return setError("Origin and destination must differ.");
     if (!departure) return setError("Pick a departure date.");
     if (returning && returning < departure) return setError("Return date is before departure.");
     setError(null);
 
-    const qs = new URLSearchParams({ origin: o, destination: d, departure_date: departure, passengers });
+    const qs = new URLSearchParams({
+      origin: o,
+      destination: d,
+      departure_date: departure,
+      passengers: String(passengers),
+    });
     if (returning) qs.set("return_date", returning);
     if (stop !== "any") qs.set("stop", stop);
-    const nat = nationality.trim().toUpperCase();
-    if (nat && !/^[A-Z]{2}$/.test(nat)) return setError("Passport country is a 2-letter code, e.g. US or IN.");
-    if (nat) qs.set("nationality", nat);
+    if (nationality) qs.set("nationality", nationality);
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
@@ -67,95 +66,121 @@ export function SearchBar({
   }
 
   return (
-    <form onSubmit={submit} className="rounded-xl border bg-card p-4 shadow-sm sm:p-5">
-      <datalist id="airports">
-        {airports.map((a) => (
-          <option key={a.iata} value={a.iata}>
-            {a.city} — {a.name}
-          </option>
-        ))}
-      </datalist>
-
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_1fr_1fr_1fr_5.5rem_6rem]">
-        <div className="space-y-1.5">
-          <Label htmlFor="origin">From</Label>
-          <Input
-            id="origin"
-            list="airports"
-            placeholder="JFK"
-            autoComplete="off"
-            maxLength={3}
-            value={origin}
-            onChange={(e) => setOrigin(e.target.value.toUpperCase())}
-            required
-          />
-        </div>
-        <div className="hidden items-end lg:flex">
-          <Button type="button" variant="ghost" size="sm" onClick={swap} aria-label="Swap origin and destination">
-            <ArrowLeftRight className="h-4 w-4" />
-          </Button>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="destination">To</Label>
-          <Input
-            id="destination"
-            list="airports"
-            placeholder="DEL"
-            autoComplete="off"
-            maxLength={3}
+    <form
+      onSubmit={submit}
+      aria-busy={pending}
+      className="relative rounded-[1.75rem] border bg-card p-3 shadow-float sm:p-4"
+    >
+      <div className="grid gap-2 lg:grid-cols-[2fr_1.15fr]">
+        <div className="relative grid grid-cols-2 gap-2">
+          <AirportField label="From" value={origin} onChange={setOrigin} airports={airports} placeholder="New York" />
+          <AirportField
+            label="To"
             value={destination}
-            onChange={(e) => setDestination(e.target.value.toUpperCase())}
-            required
+            onChange={setDestination}
+            airports={airports}
+            placeholder="Delhi"
+            className="pl-6"
           />
+          <button
+            type="button"
+            onClick={swap}
+            aria-label="Swap origin and destination"
+            className="absolute left-1/2 top-1/2 z-10 grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-card shadow-sm transition-transform hover:rotate-180 hover:bg-ink hover:text-lime"
+          >
+            <ArrowLeftRight className="h-4 w-4" aria-hidden />
+          </button>
         </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="departure">Depart</Label>
-          <Input
-            id="departure"
-            type="date"
-            min={minDate}
-            value={departure}
-            onChange={(e) => setDeparture(e.target.value)}
-            required
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="return">Return (optional)</Label>
-          <Input
-            id="return"
-            type="date"
-            min={departure || minDate}
-            value={returning}
-            onChange={(e) => setReturning(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="passengers">Travellers</Label>
-          <Input
-            id="passengers"
-            type="number"
-            min={1}
-            max={9}
-            value={passengers}
-            onChange={(e) => setPassengers(e.target.value)}
-          />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="nationality">Passport (optional)</Label>
-          <Input
-            id="nationality"
-            placeholder="US"
-            maxLength={2}
-            value={nationality}
-            onChange={(e) => setNationality(e.target.value.toUpperCase())}
-          />
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="field">
+            <label htmlFor="departure" className="field-label">
+              Depart
+            </label>
+            <input
+              id="departure"
+              type="date"
+              min={minDate}
+              value={departure}
+              onChange={(e) => setDeparture(e.target.value)}
+              required
+              className="field-input mt-1 h-8"
+            />
+            <p className="text-xs text-muted-foreground">Required</p>
+          </div>
+          <div className="field">
+            <label htmlFor="return" className="field-label">
+              Return
+            </label>
+            <input
+              id="return"
+              type="date"
+              min={departure || minDate}
+              value={returning}
+              onChange={(e) => setReturning(e.target.value)}
+              className={cn("field-input mt-1 h-8", !returning && "text-muted-foreground")}
+            />
+            <p className="text-xs text-muted-foreground">Optional · one way if empty</p>
+          </div>
         </div>
       </div>
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <fieldset className="space-y-1.5">
-          <legend className="text-sm font-medium">Stop in between</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup">
+      <div className="mt-2 grid gap-2 lg:grid-cols-[auto_1fr_auto] lg:items-stretch">
+        <div className="grid grid-cols-[auto_1fr] gap-2">
+          <div className="field">
+            <span className="field-label" id="pax-label">
+              Travellers
+            </span>
+            <div className="mt-1 flex items-center gap-2" role="group" aria-labelledby="pax-label">
+              <button
+                type="button"
+                onClick={() => setPassengers((n) => Math.max(1, n - 1))}
+                disabled={passengers <= 1}
+                aria-label="Fewer travellers"
+                className="grid h-8 w-8 place-items-center rounded-full border bg-card transition-colors hover:bg-muted disabled:opacity-40"
+              >
+                <Minus className="h-3.5 w-3.5" aria-hidden />
+              </button>
+              <span className="w-5 text-center font-mono text-lg font-semibold tabular-nums" aria-live="polite">
+                {passengers}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPassengers((n) => Math.min(9, n + 1))}
+                disabled={passengers >= 9}
+                aria-label="More travellers"
+                className="grid h-8 w-8 place-items-center rounded-full border bg-card transition-colors hover:bg-muted disabled:opacity-40"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            </div>
+          </div>
+          <div className="field min-w-0">
+            <label htmlFor="nationality" className="field-label">
+              Passport
+            </label>
+            <select
+              id="nationality"
+              value={nationality}
+              onChange={(e) => setNationality(e.target.value)}
+              className={cn("field-input mt-1 h-8 cursor-pointer truncate", !nationality && "text-muted-foreground")}
+            >
+              <option value="">Optional · checks visas</option>
+              {COUNTRIES.map(([code, name]) => (
+                <option key={code} value={code}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <fieldset className="field min-w-0">
+          <legend className="sr-only">How long to stop in between</legend>
+          <span className="field-label" aria-hidden>
+            Stop in between
+          </span>
+          <div className="mt-1 flex gap-1 overflow-x-auto" role="radiogroup" aria-label="Stop in between">
             {STOP_CHOICES.map((c) => (
               <button
                 key={c.value}
@@ -164,29 +189,36 @@ export function SearchBar({
                 aria-checked={stop === c.value}
                 onClick={() => setStop(c.value)}
                 className={cn(
-                  "rounded-full border px-3 py-1 text-sm transition-colors",
-                  stop === c.value ? "border-accent bg-accent text-accent-foreground" : "hover:bg-muted",
+                  "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
+                  stop === c.value ? "bg-ink text-lime" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {c.label}
-                {c.hint && <span className="ml-1 text-xs opacity-75">({c.hint})</span>}
               </button>
             ))}
           </div>
-          <p className="text-xs text-muted-foreground">
-            Longer stops often unlock cheaper fares, plus a free extra city.
-          </p>
         </fieldset>
-        <Button type="submit" variant="accent" size="lg" disabled={pending} className="sm:min-w-40">
-          {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+
+        <Button type="submit" variant="accent" size="lg" disabled={pending} className="h-auto min-h-14 rounded-2xl lg:px-8">
+          {pending ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
           {pending ? "Searching…" : "Find savings"}
+          {!pending && <ArrowRight className="h-5 w-5" aria-hidden />}
         </Button>
       </div>
 
       {error && (
-        <p role="alert" className="mt-3 text-sm text-destructive">
+        <p role="alert" className="mt-3 rounded-xl bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
           {error}
         </p>
+      )}
+
+      {pending && (
+        <div className="mt-3 flex items-center gap-3 text-xs text-muted-foreground" role="status">
+          <div className="relative h-1 flex-1 overflow-hidden rounded-full bg-muted">
+            <div className="sweep absolute inset-y-0 w-1/3 rounded-full bg-ink" />
+          </div>
+          Pricing split points along your route…
+        </div>
       )}
     </form>
   );

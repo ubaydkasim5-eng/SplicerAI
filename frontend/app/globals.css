@@ -4,26 +4,30 @@
 
 @layer base {
   :root {
-    --background: 210 33% 98%;
-    --foreground: 222 47% 11%;
+    /* Paper + ink, with one loud colour (lime) reserved for money saved and the main action. */
+    --background: 48 24% 96%;
+    --foreground: 228 40% 9%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
-    --primary: 222 60% 18%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 214 32% 94%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 214 32% 95%;
-    --muted-foreground: 215 16% 42%;
-    --accent: 173 80% 32%;
-    --accent-foreground: 0 0% 100%;
+    --card-foreground: 228 40% 9%;
+    --ink: 228 40% 9%;
+    --ink-soft: 228 30% 15%;
+    --lime: 76 92% 58%;
+    --primary: 228 40% 9%;
+    --primary-foreground: 48 24% 96%;
+    --secondary: 48 16% 91%;
+    --secondary-foreground: 228 40% 9%;
+    --muted: 48 16% 92%;
+    --muted-foreground: 228 10% 40%;
+    --accent: 76 92% 58%;
+    --accent-foreground: 228 40% 9%;
     --destructive: 0 72% 45%;
     --destructive-foreground: 0 0% 100%;
-    --border: 214 24% 88%;
-    --input: 214 24% 84%;
-    --ring: 173 80% 32%;
-    --radius: 0.75rem;
-    --risk-low: 152 62% 30%;
-    --risk-medium: 38 92% 38%;
+    --border: 48 12% 86%;
+    --input: 48 12% 82%;
+    --ring: 228 40% 9%;
+    --radius: 1rem;
+    --risk-low: 152 62% 28%;
+    --risk-medium: 32 92% 36%;
     --risk-high: 0 72% 45%;
   }
 
@@ -31,7 +35,96 @@
     @apply border-border;
   }
 
+  html {
+    scroll-behavior: smooth;
+  }
+
   body {
     @apply bg-background text-foreground antialiased;
+  }
+
+  ::selection {
+    background: hsl(var(--lime));
+    color: hsl(var(--ink));
+  }
+
+  /* Native date inputs: keep the picker, lose the browser chrome. */
+  input[type="date"]::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+  }
+}
+
+@layer components {
+  /* Night-sky hero: lime glow, faint flight-chart grid. */
+  .hero-bg {
+    background-color: hsl(var(--ink));
+    background-image:
+      radial-gradient(60rem 28rem at 85% -10%, hsl(var(--lime) / 0.22), transparent 60%),
+      radial-gradient(40rem 24rem at -10% 110%, hsl(200 90% 55% / 0.16), transparent 60%),
+      linear-gradient(hsl(0 0% 100% / 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(0 0% 100% / 0.045) 1px, transparent 1px);
+    background-size: auto, auto, 56px 56px, 56px 56px;
+  }
+
+  .field {
+    @apply rounded-2xl border bg-background/70 px-4 py-2.5 transition-shadow;
+  }
+  .field:focus-within {
+    @apply border-foreground bg-card shadow-[0_0_0_3px_hsl(var(--lime)/0.55)];
+  }
+  .field-label {
+    @apply block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground;
+  }
+  .field-input {
+    @apply w-full bg-transparent p-0 text-base font-medium outline-none placeholder:text-muted-foreground/60;
+  }
+}
+
+@layer utilities {
+  .rise {
+    animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .dash-fly {
+    stroke-dasharray: 6 8;
+    animation: dash 1.6s linear infinite;
+  }
+  .sweep {
+    animation: sweep 1.1s ease-in-out infinite;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+@keyframes sweep {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .dash-fly,
+  .sweep {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }
