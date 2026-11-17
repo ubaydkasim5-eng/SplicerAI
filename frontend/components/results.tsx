@@ -15,12 +15,15 @@ export function DirectionResults({
   passengers,
   sandbox,
   searchId,
+  roundTrip = false,
 }: {
   title: string;
   result: DirectionResult;
   passengers: number;
   sandbox: boolean;
   searchId?: string | null;
+  /** Part of a return search: savings are whole-trip figures. */
+  roundTrip?: boolean;
 }) {
   const { origin, destination, baseline, waypoints_considered: waypoints } = result;
   const priced = waypoints.filter((w) => w.priced).length;
@@ -65,13 +68,24 @@ export function DirectionResults({
               <p className="mt-4 text-white/70">
                 Best split saves{" "}
                 <span className="font-display text-2xl font-bold text-lime">{money(best.net_savings, best.currency)}</span>{" "}
+                {best.trip ? "on the whole trip " : ""}
                 <span className="whitespace-nowrap">
-                  ({best.savings_pct}% under the {money(best.direct_price, best.currency)} regular fare)
+                  ({best.savings_pct}% under the {money(best.direct_price, best.currency)}{" "}
+                  {best.trip
+                    ? best.trip.baseline_kind === "round_trip"
+                      ? "round-trip fare"
+                      : "pair of one-way fares"
+                    : "regular fare"}
+                  )
                 </span>
               </p>
             ) : (
               <p className="mt-4 text-white/70">
-                {baseline ? "The single ticket is the best price for this date." : "No regular fare found for this date."}
+                {!baseline
+                  ? "No regular fare found for this date."
+                  : roundTrip
+                    ? "No split this way makes the whole trip cheaper."
+                    : "The single ticket is the best price for this date."}
               </p>
             )}
           </div>
@@ -94,7 +108,7 @@ export function DirectionResults({
       </div>
 
       {baseline ? (
-        <DirectCard flight={baseline} />
+        <DirectCard flight={baseline} oneWayOnly={roundTrip} />
       ) : (
         <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
           No single-ticket fare was found for this route and date, so there is no baseline to compare against.
@@ -136,7 +150,13 @@ export function DirectionResults({
         </div>
       )}
 
-      {baseline && result.itineraries.length === 0 && (
+      {baseline && result.itineraries.length === 0 && roundTrip && (
+        <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
+          No split in this direction makes the whole trip cheaper than buying it the regular way.
+        </p>
+      )}
+
+      {baseline && result.itineraries.length === 0 && !roundTrip && (
         <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
           No cheaper self-transfer exists for this date
           {waypoints.length > 0 ? ` through ${waypoints.map((w) => w.airport.iata).join(", ")}` : ""}. The single
@@ -160,6 +180,7 @@ export function DirectionResults({
             sandbox={sandbox}
             searchId={searchId}
             best={best?.id === it.id}
+            otherLabel={title === "Outbound" ? "Return" : "Outbound"}
             delay={Math.min(i, PAGE) * 60}
           />
         ))}

@@ -28,3 +28,15 @@ def departure_date(offer: FlightOffer) -> date:
         return datetime.fromisoformat(offer.departs_local).date()
     except ValueError:
         return offer.departs_at.date()
+
+
+def round_trip_links(origin: str, destination: str, out: date, back: date) -> List[BookingLink]:
+    """Search links for the regular round-trip ticket on the same dates."""
+    q = quote(f"Flights from {origin} to {destination} on {out.isoformat()} returning {back.isoformat()}")
+    return [
+        BookingLink(provider_name="Google Flights", provider_type="search",
+                    url=f"https://www.google.com/travel/flights?q={q}"),
+        BookingLink(provider_name="Skyscanner", provider_type="search",
+                    url=f"https://www.skyscanner.com/transport/flights/{origin.lower()}/{destination.lower()}/"
+                        f"{out.strftime('%y%m%d')}/{back.strftime('%y%m%d')}/?adultsv2=1&rtn=1"),
+    ]

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Route, ShieldCheck, Split } from "lucide-react";
 import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
+import { TripVerdict } from "@/components/trip-verdict";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
@@ -143,12 +144,14 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 These are simulated flights and prices. Live inventory needs a Duffel API token.
               </p>
             )}
+            {outcome.data.trip && <TripVerdict trip={outcome.data.trip} />}
             <DirectionResults
               title="Outbound"
               result={outcome.data.outbound}
               passengers={query.passengers}
               sandbox={sandbox}
               searchId={outcome.data.meta.search_id}
+              roundTrip={!!outcome.data.trip}
             />
             {outcome.data.inbound && (
               <DirectionResults
@@ -157,6 +160,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 passengers={query.passengers}
                 sandbox={sandbox}
                 searchId={outcome.data.meta.search_id}
+                roundTrip={!!outcome.data.trip}
               />
             )}
           </div>

@@ -9,11 +9,13 @@ import { UnlockPanel } from "@/components/unlock-panel";
 import { cn, duration, money, stay } from "@/lib/utils";
 import type { FlightOffer, Itinerary } from "@/lib/types";
 
-export function DirectCard({ flight }: { flight: FlightOffer }) {
+export function DirectCard({ flight, oneWayOnly }: { flight: FlightOffer; oneWayOnly?: boolean }) {
   return (
     <div className="flex flex-col gap-4 rounded-3xl border border-dashed bg-card/60 p-5 sm:flex-row sm:items-center">
       <div className="sm:w-40">
-        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">The fare to beat</div>
+        <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+          {oneWayOnly ? "Regular one-way" : "The fare to beat"}
+        </div>
         <div className="font-display text-lg font-semibold">{flight.stops === 0 ? "One ticket, nonstop" : "One ticket"}</div>
       </div>
       <div className="flex-1">
@@ -36,6 +38,7 @@ export function ItineraryCard({
   searchId,
   best,
   delay = 0,
+  otherLabel = "Other way",
 }: {
   itinerary: Itinerary;
   passengers: number;
@@ -43,6 +46,8 @@ export function ItineraryCard({
   searchId?: string | null;
   best?: boolean;
   delay?: number;
+  /** Return searches: what the other direction is called ("Return" / "Outbound"). */
+  otherLabel?: string;
 }) {
   const [details, setDetails] = useState(false);
   const [booking, setBooking] = useState(false);
@@ -149,7 +154,9 @@ export function ItineraryCard({
             aria-hidden
           />
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">You save</div>
+            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">
+              {it.trip ? "Whole trip saves" : "You save"}
+            </div>
             <div className="flex items-baseline gap-2">
               <span className="font-display text-4xl font-bold tracking-tight text-lime">
                 {money(it.net_savings, it.currency)}
@@ -157,27 +164,56 @@ export function ItineraryCard({
               <span className="font-mono text-sm text-lime/80">−{it.savings_pct}%</span>
             </div>
           </div>
-          <dl className="space-y-1.5 text-sm">
-            <div className="flex justify-between gap-3">
-              <dt className="text-white/60">Regular fare</dt>
-              <dd className="font-mono tabular-nums text-white/60 line-through">{money(it.direct_price, it.currency)}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-white/60">Ticket 1 + Ticket 2</dt>
-              <dd className="font-mono tabular-nums text-white/80">
-                {money(leg1.price, it.currency)} + {money(leg2.price, it.currency)}
-              </dd>
-            </div>
-            <div className="flex items-baseline justify-between gap-3 border-t border-white/15 pt-2">
-              <dt className="font-semibold">
-                You pay{passengers > 1 ? <span className="font-normal text-white/60"> · {passengers} travellers</span> : null}
-              </dt>
-              <dd className="font-mono text-xl font-semibold tabular-nums">{money(it.spliced_price, it.currency)}</dd>
-            </div>
-          </dl>
+          {it.trip ? (
+            <dl className="space-y-1.5 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-white/60">
+                  {it.trip.baseline_kind === "round_trip" ? "Regular round trip" : "Two regular one-ways"}
+                </dt>
+                <dd className="font-mono tabular-nums text-white/60 line-through">{money(it.trip.baseline, it.currency)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-white/60">This way, 2 tickets</dt>
+                <dd className="font-mono tabular-nums text-white/80">{money(it.spliced_price, it.currency)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-white/60">
+                  {otherLabel}, {it.trip.other_kind === "split" ? "best split" : "regular one-way"}
+                </dt>
+                <dd className="font-mono tabular-nums text-white/80">{money(it.trip.other_direction, it.currency)}</dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 border-t border-white/15 pt-2">
+                <dt className="font-semibold">
+                  Whole trip{passengers > 1 ? <span className="font-normal text-white/60"> · {passengers} travellers</span> : null}
+                </dt>
+                <dd className="font-mono text-xl font-semibold tabular-nums">{money(it.trip.total, it.currency)}</dd>
+              </div>
+            </dl>
+          ) : (
+            <dl className="space-y-1.5 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-white/60">Regular fare</dt>
+                <dd className="font-mono tabular-nums text-white/60 line-through">{money(it.direct_price, it.currency)}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-white/60">Ticket 1 + Ticket 2</dt>
+                <dd className="font-mono tabular-nums text-white/80">
+                  {money(leg1.price, it.currency)} + {money(leg2.price, it.currency)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 border-t border-white/15 pt-2">
+                <dt className="font-semibold">
+                  You pay{passengers > 1 ? <span className="font-normal text-white/60"> · {passengers} travellers</span> : null}
+                </dt>
+                <dd className="font-mono text-xl font-semibold tabular-nums">{money(it.spliced_price, it.currency)}</dd>
+              </div>
+            </dl>
+          )}
           {it.service_fee > 0 && (
             <p className="text-xs text-white/60">
-              After our {money(it.service_fee, it.currency)} fee you still save{" "}
+              {it.trip && it.trip.other_fee > 0
+                ? `After our fees (${money(it.service_fee, it.currency)} for each split) you still save `
+                : `After our ${money(it.service_fee, it.currency)} fee you still save `}
               <span className="font-semibold text-white">{money(it.savings_after_fee, it.currency)}</span>.
             </p>
           )}

@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import arbitrage, geo, risk
+from . import arbitrage, geo, links, risk
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -27,6 +27,9 @@ from .models import (
     SearchMeta,
     SearchRequest,
     SearchResponse,
+    TripContext,
+    TripFare,
+    TripSummary,
     VisaStatus,
     WaypointOut,
 )
@@ -83,7 +86,13 @@ class SplicerEngine:
         tasks = [self._direction(origin, dest, req.departure_date, req)]
         if req.return_date:
             tasks.append(self._direction(dest, origin, req.return_date, req))
+            tasks.append(self._round_trip(origin, dest, req))
         results = await asyncio.gather(*tasks)
+        trip = None
+        if req.return_date:
+            round_trips, rt_requests = results.pop()
+            results[0].provider_requests += rt_requests
+            trip = self._whole_trip(results[0], results[1], round_trips, req)
 
         search_id = None
         if self.telemetry is not None:
@@ -99,6 +108,7 @@ class SplicerEngine:
             query=req,
             outbound=results[0],
             inbound=results[1] if len(results) > 1 else None,
+            trip=trip,
             meta=SearchMeta(
                 inventory_source=self.flights.name,
                 waypoint_source=self.waypoints.source,
@@ -186,6 +196,141 @@ class SplicerEngine:
         result.waypoints_considered = [self._wp_out(c, c.waypoint.airport.iata in priced) for c in candidates]
         result.provider_requests = counter[0]
         return result
+
+    # ------------------------------------------------------------------ return trips
+
+    async def _round_trip(self, origin: Airport, dest: Airport, req: SearchRequest) -> Tuple[List[TripFare], int]:
+        """The regular round-trip ticket: one paid search, the real price to beat."""
+        counter = [0]
+        REQUEST_COUNTER.set(counter)
+        fares = await self.flights.search_round_trip(
+            origin.iata, dest.iata, req.departure_date, req.return_date, req.passengers,
+            max_connections=self.settings.baseline_max_connections,
+        )
+        return fares, counter[0]
+
+    def _whole_trip(
+        self, out: DirectionResult, back: DirectionResult, round_trips: List[TripFare], req: SearchRequest
+    ) -> TripSummary:
+        """Judge splits against the whole trip, not one direction.
+
+        The fare to beat is the cheaper of the regular round-trip ticket and two
+        regular one-ways. A split in one direction only counts if, paired with the
+        cheapest way to fly the other direction, the whole trip costs less. Splits
+        that fail that test are removed, and the rest are re-scored as whole-trip
+        savings.
+        """
+        s = self.settings
+        cur = (out.baseline or back.baseline or (round_trips[0] if round_trips else None))
+        cur = cur.currency if cur else "USD"
+
+        def c(cents: int, currency: str) -> Optional[int]:
+            return self._in(cents, currency, cur)
+
+        def best_split(r: DirectionResult) -> Optional[int]:
+            vals = [c(int(round(i.spliced_price * 100)), i.currency) for i in r.itineraries]
+            vals = [v for v in vals if v is not None]
+            return min(vals) if vals else None
+
+        split_out_before, split_back_before = best_split(out), best_split(back)   # before trip filtering
+        ow_out = c(out.baseline.price_cents, out.baseline.currency) if out.baseline else None
+        ow_back = c(back.baseline.price_cents, back.baseline.currency) if back.baseline else None
+        ow_total = ow_out + ow_back if ow_out is not None and ow_back is not None else None
+        rt = next((v for v in (c(f.price_cents, f.currency) for f in round_trips) if v is not None), None)
+
+        summary = TripSummary(
+            currency=cur,
+            round_trip=round_trips[0] if round_trips else None,
+            one_ways_total=None if ow_total is None else ow_total / 100,
+            verdict="no_fares",
+            message="No regular fares were found for these dates, so there is nothing to compare against.",
+            links=links.round_trip_links(out.origin.iata, out.destination.iata, req.departure_date, req.return_date),
+        )
+        candidates = [(v, k) for v, k in ((rt, "round_trip"), (ow_total, "one_ways")) if v is not None]
+        if not candidates:
+            return summary
+        baseline, kind = min(candidates)
+        summary.baseline, summary.baseline_kind = baseline / 100, kind
+
+        fee = self._fee_cents(cur)
+
+        def option(ow: Optional[int], split: Optional[int]) -> Tuple[Optional[int], Optional[str], int]:
+            """Cheapest way to fly one direction: (ticket price, kind, Splicer fee). A split
+            only wins if it is still cheaper once its fee is paid."""
+            opts = []
+            if ow is not None:
+                opts.append((ow, ow, "one_way", 0))
+            if split is not None:
+                opts.append((split + fee, split, "split", fee))
+            if not opts:
+                return None, None, 0
+            _, price, kind, paid = min(opts)
+            return price, kind, paid
+
+        min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", cur) or 0
+        hidden = 0
+        best_other = {
+            id(out): option(ow_back, best_split(back)),
+            id(back): option(ow_out, best_split(out)),
+        }
+        for r in (out, back):
+            other, other_kind, other_fee = best_other[id(r)]
+            kept = []
+            for it in r.itineraries:
+                mine = c(int(round(it.spliced_price * 100)), it.currency)
+                if other is None or mine is None:
+                    hidden += 1
+                    continue
+                total = mine + other
+                saving = baseline - total
+                after_fee = saving - fee - other_fee
+                if saving <= 0 or ((fee or min_after) and after_fee <= min_after):
+                    hidden += 1
+                    continue
+                it.trip = TripContext(baseline=baseline / 100, baseline_kind=kind, other_direction=other / 100,
+                                      other_kind=other_kind, other_fee=other_fee / 100, total=total / 100)
+                it.direct_price = baseline / 100
+                it.net_savings = saving / 100
+                it.savings_pct = round(100 * saving / baseline, 1)
+                it.savings_after_fee = after_fee / 100
+                it.currency = cur
+                kept.append(it)
+            r.itineraries = arbitrage.rank(kept, s.max_itineraries_per_waypoint, s.max_results)
+            r.stop_options = arbitrage.stop_options(r.itineraries)
+        summary.hidden_not_cheaper = hidden
+
+        out_best, out_kind, out_fee = option(ow_out, best_split(out))
+        back_best, back_kind, back_fee = option(ow_back, best_split(back))
+        if out_best is None or back_best is None:
+            summary.message = "One direction has no fares on these dates."
+            return summary
+        best_total = out_best + back_best
+        fees = out_fee + back_fee
+        summary.fee_per_split = fee / 100
+        with_split = [t for t in (
+            None if split_out_before is None else split_out_before + back_best,
+            None if split_back_before is None else out_best + split_back_before,
+        ) if t is not None]
+        if with_split:
+            summary.best_split_total = min(with_split) / 100
+        summary.best_total, summary.best_outbound, summary.best_inbound = best_total / 100, out_kind, back_kind
+        summary.savings, summary.fees = (baseline - best_total) / 100, fees / 100
+
+        money = lambda cents: f"{cur} {cents / 100:,.2f}"  # noqa: E731
+        regular = "the regular round-trip ticket" if kind == "round_trip" else "two regular one-way tickets"
+        if "split" in (out_kind, back_kind) and baseline - best_total - fees > min_after:
+            summary.verdict = "split"
+            summary.message = (f"Splitting saves {money(baseline - best_total)} on the whole trip "
+                               f"against {regular} at {money(baseline)}.")
+        else:
+            summary.verdict = kind
+            summary.message = f"Book {regular}: {money(baseline)}. No split makes the whole trip cheaper."
+            if with_split:
+                worst = min(with_split) + fee - baseline
+                if worst > 0:
+                    summary.message = (f"Book {regular}: {money(baseline)}. The cheapest trip using a split "
+                                       f"would cost {money(worst)} more, including our fee.")
+        return summary
 
     def _allowed_nights(self, req: SearchRequest) -> List[int]:
         all_nights = list(range(self.settings.max_stop_nights + 1))

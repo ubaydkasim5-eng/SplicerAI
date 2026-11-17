@@ -285,3 +285,65 @@ def make_engine_mock():
     flights = MockFlightProvider()
     repo = InMemoryWaypointRepository(S, graph=MockRouteGraph())
     return SplicerEngine(S, repo, flights, MockOnTimeProvider(), MockInsuranceProvider()), flights
+
+
+# ---------------------------------------------------------------- return trips
+
+def _return_search(fee: float = 0.0):
+    from app.providers.flights import MockFlightProvider
+    from app.waypoints import MockRouteGraph
+    settings = Settings(service_fee_usd=fee)
+    repo = InMemoryWaypointRepository(settings, graph=MockRouteGraph())
+    eng = SplicerEngine(settings, repo, MockFlightProvider(), MockOnTimeProvider(), MockInsuranceProvider())
+    req = SearchRequest(origin="SEA", destination="MIA", departure_date=DAY, return_date=DAY + timedelta(days=7))
+    return asyncio.run(eng.search(req))
+
+
+def test_return_trip_is_judged_against_the_whole_trip_fare():
+    res = _return_search()
+    trip = res.trip
+    assert trip is not None and trip.baseline is not None
+    # The fare to beat is the cheaper of the round-trip ticket and two one-ways.
+    options = [v for v in (trip.round_trip and trip.round_trip.price, trip.one_ways_total) if v is not None]
+    assert trip.baseline == pytest.approx(min(options))
+    # Every split left on screen makes the whole trip cheaper than that.
+    for direction in (res.outbound, res.inbound):
+        for it in direction.itineraries:
+            assert it.trip is not None
+            assert it.trip.total == pytest.approx(it.spliced_price + it.trip.other_direction)
+            assert it.trip.total < trip.baseline
+            assert it.net_savings == pytest.approx(trip.baseline - it.trip.total, abs=0.01)
+
+
+def test_round_trip_ticket_beats_splits_when_it_is_cheaper(monkeypatch):
+    from app.providers.flights import MockFlightProvider
+    # Make every round trip half the price of two one-ways: no split can win.
+    real = MockFlightProvider._search_round_trip
+
+    async def cheap(self, *a):
+        fares = await real(self, *a)
+        for f in fares:
+            f.price_cents = (f.outbound.price_cents + f.inbound.price_cents) // 2
+        return fares
+
+    monkeypatch.setattr(MockFlightProvider, "_search_round_trip", cheap)
+    res = _return_search()
+    assert res.trip.verdict == "round_trip"
+    assert res.trip.baseline_kind == "round_trip"
+    assert res.outbound.itineraries == [] and res.inbound.itineraries == []
+    assert res.trip.hidden_not_cheaper > 0
+    assert "round-trip" in res.trip.message
+
+
+def test_return_trip_counts_every_splicer_fee():
+    res = _return_search(fee=49.0)
+    trip = res.trip
+    for direction in (res.outbound, res.inbound):
+        for it in direction.itineraries:
+            # This split's fee, plus the other direction's fee when that is a split too.
+            assert it.trip.other_fee == (49.0 if it.trip.other_kind == "split" else 0.0)
+            assert it.savings_after_fee == pytest.approx(it.net_savings - 49.0 - it.trip.other_fee, abs=0.01)
+            assert it.savings_after_fee > 0
+    assert trip.fees == pytest.approx(49.0 * [trip.best_outbound, trip.best_inbound].count("split"))
+    if trip.verdict == "split":
+        assert trip.savings - trip.fees > 0

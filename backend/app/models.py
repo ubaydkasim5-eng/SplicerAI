@@ -179,6 +179,55 @@ class Itinerary(BaseModel):
     fx_converted: bool = False               # a leg was priced in another currency and converted
     visa: Optional[VisaCheck] = None
     notices: List[str] = []
+    # Return searches only: what this split means for the whole trip. When set,
+    # direct_price / net_savings / savings_pct / savings_after_fee are whole-trip
+    # figures measured against the cheapest regular way to do the trip.
+    trip: Optional["TripContext"] = None
+
+
+class TripContext(BaseModel):
+    """This split, completed by the cheapest option for the other direction."""
+    baseline: float                          # cheapest regular whole trip
+    baseline_kind: str                       # round_trip | one_ways
+    other_direction: float                   # cheapest way to fly the other direction
+    other_kind: str                          # one_way | split
+    other_fee: float = 0.0                   # Splicer fee for the other direction, if it is a split
+    total: float                             # this split + other direction (tickets only)
+
+
+class TripFare(BaseModel):
+    """One regular ticket covering both directions."""
+    id: str
+    price_cents: int                         # total for all passengers
+    currency: str
+    outbound: "FlightOffer"
+    inbound: "FlightOffer"
+    source: str
+
+    @computed_field
+    @property
+    def price(self) -> float:
+        return self.price_cents / 100
+
+
+class TripSummary(BaseModel):
+    """Return searches: is splitting cheaper than simply buying the trip?"""
+    currency: str
+    round_trip: Optional[TripFare] = None
+    one_ways_total: Optional[float] = None   # regular one-way out + regular one-way back
+    baseline: Optional[float] = None         # cheapest regular whole trip
+    baseline_kind: Optional[str] = None      # round_trip | one_ways
+    best_total: Optional[float] = None       # cheapest whole trip including splits
+    best_outbound: Optional[str] = None      # one_way | split
+    best_inbound: Optional[str] = None
+    savings: float = 0.0                     # baseline - best_total (before fees)
+    fees: float = 0.0                        # Splicer fees the best combination would pay
+    best_split_total: Optional[float] = None # cheapest whole trip using a split, even if it loses
+    fee_per_split: float = 0.0
+    verdict: str                             # split | round_trip | one_ways | no_fares
+    message: str
+    hidden_not_cheaper: int = 0              # splits dropped: cheaper one way, not for the trip
+    links: List["BookingLink"] = []
 
 
 class StopOption(BaseModel):
@@ -219,6 +268,7 @@ class SearchResponse(BaseModel):
     query: SearchRequest
     outbound: DirectionResult
     inbound: Optional[DirectionResult] = None
+    trip: Optional[TripSummary] = None
     meta: SearchMeta
 
 
@@ -296,3 +346,10 @@ class UnlockResult(BaseModel):
     legs: List[UnlockedLeg] = []
     message: str
     warnings: List[str] = []
+
+
+# Forward references (BookingLink is declared after the search models).
+Itinerary.model_rebuild()
+TripSummary.model_rebuild()
+DirectionResult.model_rebuild()
+SearchResponse.model_rebuild()

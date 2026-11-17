@@ -15,7 +15,7 @@ import httpx
 
 from .. import geo
 from ..data.airports import AIRPORTS, Airport
-from ..models import FlightOffer, Passenger
+from ..models import FlightOffer, Passenger, TripFare
 
 
 # Paid live searches made inside the current search (engine sets a fresh list per direction).
@@ -98,6 +98,30 @@ class FlightProvider:
 
     async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
         raise NotImplementedError
+
+    async def search_round_trip(
+        self, origin: str, destination: str, out: date, back: date, passengers: int = 1, max_connections: int = 1
+    ) -> List[TripFare]:
+        """Cached regular round-trip tickets, cheapest first. [] if the provider has none."""
+        key = ("rt", origin, destination, out, back, passengers, max_connections)
+        hit = self._cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        if not self.supports_round_trip:
+            return []
+        self.total_requests += 1
+        counter = REQUEST_COUNTER.get()
+        if counter is not None:
+            counter[0] += 1
+        fares = await self._search_round_trip(origin, destination, out, back, passengers, max_connections)
+        fares.sort(key=lambda f: f.price_cents)
+        self._cache[key] = (time.monotonic() + self._cache_ttl, fares)
+        return fares
+
+    supports_round_trip = False
+
+    async def _search_round_trip(self, origin, destination, out, back, passengers, max_connections) -> List[TripFare]:
+        return []
 
     async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
         raise NotImplementedError
@@ -199,6 +223,24 @@ class MockFlightProvider(FlightProvider):
             self.offers.put(o)
         offers.sort(key=lambda o: o.price_cents)
         return offers
+
+    supports_round_trip = True
+
+    async def _search_round_trip(self, origin, destination, out, back, passengers, max_connections) -> List[TripFare]:
+        there = await self._search(origin, destination, out, passengers, max_connections)
+        home = await self._search(destination, origin, back, passengers, max_connections)
+        if not there or not home:
+            return []
+        lo, hi = sorted((origin, destination))
+        fares = []
+        for i, (o, b) in enumerate(zip(there[:2], home[:2])):
+            # 0.70-1.00 of the two one-ways: airlines usually discount the return.
+            factor = 0.70 + 0.30 * _unit("rt", lo, hi, out, back, i)
+            fares.append(TripFare(
+                id=f"rt_{o.id}_{b.id}", price_cents=int((o.price_cents + b.price_cents) * factor),
+                currency=o.currency, outbound=o, inbound=b, source=self.name,
+            ))
+        return fares
 
     def _make(self, a, b, on, i, code, cname, dist, stops, per_pax, passengers) -> FlightOffer:
         minute = 300 + (_hash("dep", a.iata, b.iata, i) % 204) * 5       # 05:00 .. 21:55 local
@@ -472,6 +514,34 @@ class IgnavFlightProvider(FlightProvider):
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None
+
+    supports_round_trip = True
+
+    async def _search_round_trip(self, origin, destination, out, back, passengers, max_connections) -> List[TripFare]:
+        body = {
+            "origin": origin, "destination": destination, "departure_date": out.isoformat(),
+            "return_date": back.isoformat(), "adults": passengers, "cabin_class": "economy",
+            "max_stops": max_connections, "market": self.market,
+        }
+        try:
+            r = await self.client.post("/api/fares/round-trip", json=body)
+            r.raise_for_status()
+        except httpx.HTTPError:
+            return []
+        fares: List[TripFare] = []
+        for raw in r.json().get("itineraries", []):
+            if not raw.get("inbound"):
+                continue
+            there = self._parse(raw, origin, destination)
+            home = self._parse({**raw, "outbound": raw["inbound"], "ignav_id": f'{raw.get("ignav_id")}-in'},
+                               destination, origin)
+            if there and home:
+                fares.append(TripFare(
+                    id="igrt_" + hashlib.sha1(str(raw["ignav_id"]).encode()).hexdigest()[:20],
+                    price_cents=there.price_cents, currency=there.currency,
+                    outbound=there, inbound=home, source=self.name,
+                ))
+        return fares[:20]
 
     async def booking_links(self, offer_id: str) -> List[dict]:
         _, extra = self.offers.get(offer_id)

@@ -67,6 +67,45 @@ export interface Itinerary {
   fx_converted: boolean;
   visa: VisaCheck | null;
   notices: string[];
+  /** Return searches: savings above are whole-trip figures. */
+  trip: TripContext | null;
+}
+
+export interface TripContext {
+  baseline: number;
+  baseline_kind: "round_trip" | "one_ways";
+  other_direction: number;
+  other_kind: "one_way" | "split";
+  other_fee: number;
+  total: number;
+}
+
+export interface TripFare {
+  id: string;
+  price: number;
+  currency: string;
+  outbound: FlightOffer;
+  inbound: FlightOffer;
+  source: string;
+}
+
+export interface TripSummary {
+  currency: string;
+  round_trip: TripFare | null;
+  one_ways_total: number | null;
+  baseline: number | null;
+  baseline_kind: "round_trip" | "one_ways" | null;
+  best_total: number | null;
+  best_outbound: "one_way" | "split" | null;
+  best_inbound: "one_way" | "split" | null;
+  savings: number;
+  fees: number;
+  best_split_total: number | null;
+  fee_per_split: number;
+  verdict: "split" | "round_trip" | "one_ways" | "no_fares";
+  message: string;
+  hidden_not_cheaper: number;
+  links: BookingLink[];
 }
 
 export interface Waypoint {
@@ -106,6 +145,7 @@ export interface StopOption {
 export interface SearchResponse {
   outbound: DirectionResult;
   inbound: DirectionResult | null;
+  trip: TripSummary | null;
   meta: {
     inventory_source: string;
     waypoint_source: string;
