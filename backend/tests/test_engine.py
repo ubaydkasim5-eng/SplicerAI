@@ -12,10 +12,10 @@ from app.data.airports import AIRPORTS
 from app.engine import SplicerEngine
 from app.main import app
 from app.matching import match_connections, self_transfer_mct
-from app.models import CheckoutRequest, CheckoutStatus, FlightOffer, Passenger, RiskLevel, SearchRequest
+from app.models import CheckoutRequest, CheckoutStatus, FlightOffer, Passenger, RiskLevel, SearchRequest, SpliceMode
 from app.providers.flights import MockFlightProvider
 from app.providers.services import MockInsuranceProvider, MockOnTimeProvider, MockPaymentGateway
-from app.waypoints import InMemoryWaypointRepository
+from app.waypoints import InMemoryWaypointRepository, MockRouteGraph, RouteGraph, TableRouteGraph
 
 S = Settings()
 DAY = date.today() + timedelta(days=30)
@@ -73,6 +73,60 @@ def test_waypoints_respect_corridor_rules():
     assert codes == [w.airport.iata for w in sorted(wps, key=lambda w: (-w.traffic_score, w.airport.iata))]
 
 
+def test_proximity_outranks_raw_traffic():
+    repo = InMemoryWaypointRepository(S)
+    codes = [w.airport.iata for w in repo.find_waypoints(AIRPORTS["SFO"], AIRPORTS["LHR"])]
+    assert "DUB" in codes                 # on the path, mid-size
+    assert "DFW" not in codes             # twice the traffic, 16% out of the way
+    wps = repo.find_waypoints(AIRPORTS["LAX"], AIRPORTS["SYD"])
+    assert wps.index(next(w for w in wps if w.airport.iata == "HNL")) < 3
+
+
+def test_waypoints_are_direction_independent():
+    import itertools
+    repo = InMemoryWaypointRepository(S)
+    for a, b in itertools.combinations(AIRPORTS.values(), 2):
+        fwd = {w.airport.iata for w in repo.find_waypoints(a, b)}
+        back = {w.airport.iata for w in repo.find_waypoints(b, a)}
+        assert fwd == back, (a.iata, b.iata)
+
+
+def test_route_graph_requires_edges_to_both_ends():
+    A = AIRPORTS
+    plain = [w.airport.iata for w in InMemoryWaypointRepository(S).find_waypoints(A["SIN"], A["LHR"])]
+    assert "DEL" in plain and "AMS" in plain
+
+    # Graph in which Delhi has no flight to London, and Amsterdam only a thin one.
+    full = {(a, b): 28 for a in A for b in A if a != b}
+    full[("DEL", "LHR")] = 0
+    full[("AMS", "LHR")] = 7
+    wide = Settings(max_waypoints=99)
+    base = {w.airport.iata: w for w in InMemoryWaypointRepository(wide).find_waypoints(A["SIN"], A["LHR"])}
+    wps = InMemoryWaypointRepository(wide, graph=TableRouteGraph(full)).find_waypoints(A["SIN"], A["LHR"])
+    by_code = {w.airport.iata: w for w in wps}
+    assert "DEL" not in by_code                       # dead-end waypoint removed
+    assert by_code["AMS"].weekly_frequency == 7       # thinner leg reported
+    assert by_code["AMS"].traffic_score == pytest.approx(base["AMS"].traffic_score / 3, abs=0.02)
+    assert by_code["FRA"].traffic_score == base["FRA"].traffic_score     # 28/week: full weight
+
+    # Unknown edges (no data) must not exclude anything.
+    assert [w.airport.iata for w in InMemoryWaypointRepository(S, graph=RouteGraph()).find_waypoints(A["SIN"], A["LHR"])] == plain
+    assert [w.airport.iata for w in InMemoryWaypointRepository(S, graph=TableRouteGraph({})).find_waypoints(A["SIN"], A["LHR"])] == plain
+
+
+def test_mock_graph_waypoints_all_have_flights_both_ways():
+    async def go():
+        flights = MockFlightProvider()
+        repo = InMemoryWaypointRepository(S, graph=MockRouteGraph())
+        for o, d in [("JFK", "DEL"), ("SEA", "MIA"), ("LOS", "NRT"), ("LIS", "WAW")]:
+            wps = repo.find_waypoints(AIRPORTS[o], AIRPORTS[d])
+            assert wps
+            for w in wps:
+                assert await flights.search(o, w.airport.iata, DAY), (o, w.airport.iata)
+                assert await flights.search(w.airport.iata, d, DAY), (w.airport.iata, d)
+    asyncio.run(go())
+
+
 def test_bbox_prefilter_never_drops_a_valid_waypoint():
     from app.waypoints import rank_candidates
     repo = InMemoryWaypointRepository(S)
@@ -85,25 +139,47 @@ def test_bbox_prefilter_never_drops_a_valid_waypoint():
 # ---- Module C ----
 
 def test_matching_rules():
-    leg1 = [offer("a", "AAA", "HUB", 0, dur=120)]        # lands at T0+120
+    # Leg 1 lands Jan 1 14:00 (UTC hub). Buckets follow hub-local calendar days.
+    leg1 = [offer("a", "AAA", "HUB", 0, dur=120)]
+    at = lambda id, layover, **kw: offer(id, "HUB", "BBB", 120 + layover, **kw)  # noqa: E731
     leg2 = [
         offer("before", "HUB", "BBB", 60),               # departs before landing
-        offer("under_mct", "HUB", "BBB", 120 + 90),      # 90 < 120 MCT
-        offer("no_buffer", "HUB", "BBB", 120 + 125),     # MCT met, safety buffer not
-        offer("ok", "HUB", "BBB", 120 + 135),            # exactly MCT + 15
-        offer("too_long", "HUB", "BBB", 120 + 601),
-        offer("eur", "HUB", "BBB", 120 + 200, cur="EUR"),
+        at("under_mct", 90),
+        at("rushed", 200),                               # legal, but under the 4 h floor
+        at("same_lo", 240),                              # 18:00 same day
+        at("same_late", 9 * 60),                         # 23:00 same day
+        at("overnight_wait", 11 * 60),                   # 01:00 next day, 11 h in the airport
+        at("short_night", 12 * 60 + 30),       # 02:30 next day, 12.5 h: a real (short) night
+        at("next_day", 20 * 60),                         # Jan 2 10:00
+        at("two_days", 44 * 60),                         # Jan 3 10:00
+        at("three_days", 68 * 60),                       # Jan 4 10:00
+        at("four_days", 92 * 60),                        # Jan 5: beyond max_stop_nights
+        at("eur", 300, cur="EUR"),
     ]
-    got = match_connections(leg1, leg2, 120, S)
-    assert [c.leg2.id for c in got] == ["ok"]
-    assert got[0].layover_minutes == 135 and got[0].buffer_minutes == 15
+    got = {c.leg2.id: c for c in match_connections(leg1, leg2, 120, S)}
+    assert list(got) == ["same_lo", "same_late", "overnight_wait", "short_night", "next_day", "two_days", "three_days"]
+    assert [got[k].stop_nights for k in got] == [0, 0, 0, 1, 1, 2, 3]
+    assert got["same_lo"].mode == SpliceMode.express and got["same_lo"].buffer_minutes == 120
+    assert got["next_day"].mode == SpliceMode.stopover
+    only_next = match_connections(leg1, leg2, 120, S, allowed_nights=[1])
+    assert {c.leg2.id for c in only_next} == {"short_night", "next_day"}
 
 
-def test_stopover_mode_requires_long_layover():
+def test_stop_buckets_use_hub_local_dates():
+    # Lands 14:00 UTC = 23:00 in Tokyo; leaving 11:00 UTC next day = 20:00 Tokyo the day after landing.
     leg1 = [offer("a", "AAA", "HUB", 0, dur=120)]
-    leg2 = [offer("short", "HUB", "BBB", 120 + 200), offer("long", "HUB", "BBB", 120 + 24 * 60)]
-    assert [c.leg2.id for c in match_connections(leg1, leg2, 120, S, stopover_mode=True)] == ["long"]
-    assert [c.leg2.id for c in match_connections(leg1, leg2, 120, S)] == ["short"]
+    leg2 = [offer("b", "HUB", "BBB", 120 + 21 * 60)]
+    assert match_connections(leg1, leg2, 120, S)[0].stop_nights == 1                     # UTC: next day
+    assert match_connections(leg1, leg2, 120, S, hub_tz="Asia/Tokyo")[0].stop_nights == 1
+    leg2 = [offer("c", "HUB", "BBB", 120 + 9 * 60)]                                    # 08:00 Tokyo next day
+    assert match_connections(leg1, leg2, 120, S, hub_tz="Asia/Tokyo")[0].stop_nights == 0   # overnight wait
+
+
+def test_express_floor_never_drops_below_mct_plus_buffer():
+    leg1 = [offer("a", "AAA", "HUB", 0, dur=120)]
+    leg2 = [offer("x", "HUB", "BBB", 120 + 250)]
+    assert match_connections(leg1, leg2, 120, S)                 # 250 >= max(240, 135)
+    assert not match_connections(leg1, leg2, 240, S)             # 250 <  240 + 15
 
 
 def test_international_self_transfer_raises_mct():
@@ -138,12 +214,14 @@ def test_risk_is_deterministic_and_monotonic():
 
 def make_engine():
     flights = MockFlightProvider()
-    return SplicerEngine(S, InMemoryWaypointRepository(S), flights, MockOnTimeProvider(), MockInsuranceProvider()), flights
+    repo = InMemoryWaypointRepository(S, graph=MockRouteGraph())
+    return SplicerEngine(S, repo, flights, MockOnTimeProvider(), MockInsuranceProvider()), flights
 
 
 def test_search_arithmetic_and_ordering():
     engine, _ = make_engine()
     found_any = False
+    modes = set()
     for o, d in [("JFK", "DEL"), ("SEA", "MIA"), ("LAX", "SYD"), ("BOS", "ATH")]:
         res = asyncio.run(engine.search(SearchRequest(origin=o, destination=d, departure_date=DAY)))
         ob = res.outbound
@@ -160,10 +238,17 @@ def test_search_arithmetic_and_ordering():
             assert it.net_savings > 0
             assert l2.departs_at > l1.arrives_at
             assert it.layover_minutes >= it.mct_minutes + S.safety_buffer
-            assert it.layover_minutes <= S.max_layover
-            per_hub[it.waypoint.iata] = per_hub.get(it.waypoint.iata, 0) + 1
+            assert it.layover_minutes >= S.same_day_min_layover
+            if it.stop_nights == 0:
+                assert it.mode == SpliceMode.express and it.layover_minutes <= S.day_stop_max_layover
+            else:
+                assert it.mode == SpliceMode.stopover and it.layover_minutes >= S.stopover_min_layover
+                assert it.stop_nights <= S.max_stop_nights
+            modes.add(it.mode)
+            per_hub[(it.stop_nights, it.waypoint.iata)] = per_hub.get((it.stop_nights, it.waypoint.iata), 0) + 1
         assert all(n <= S.max_itineraries_per_waypoint for n in per_hub.values())
     assert found_any
+    assert modes == {SpliceMode.express, SpliceMode.stopover}   # every stop length evaluated by default
 
 
 def test_search_is_deterministic_and_handles_round_trip():

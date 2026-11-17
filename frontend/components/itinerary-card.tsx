@@ -1,10 +1,11 @@
-import { Clock, Luggage } from "lucide-react";
+import { Clock, Info, Luggage, MoonStar } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { CheckoutPanel } from "@/components/checkout-panel";
 import { FlightRow } from "@/components/flight-row";
 import { RiskBadge } from "@/components/risk-badge";
-import { duration, money } from "@/lib/utils";
+import { UnlockPanel } from "@/components/unlock-panel";
+import { duration, money, stay } from "@/lib/utils";
 import type { FlightOffer, Itinerary } from "@/lib/types";
 
 export function DirectCard({ flight }: { flight: FlightOffer }) {
@@ -33,18 +34,28 @@ export function ItineraryCard({
   itinerary: it,
   passengers,
   sandbox,
+  searchId,
 }: {
   itinerary: Itinerary;
   passengers: number;
   sandbox: boolean;
+  searchId?: string | null;
 }) {
+  const visaTone =
+    it.visa?.status === "ok"
+      ? "text-emerald-700"
+      : it.visa?.status === "blocked"
+        ? "text-destructive"
+        : "text-amber-700";
   const [leg1, leg2] = it.legs;
+  const stopover = it.stop_nights >= 1;
   return (
     <Card className="p-5">
       <div className="flex flex-col gap-5 lg:flex-row">
         <div className="flex-1 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <Badge>Splicer self-transfer</Badge>
+            <Badge variant="outline">{it.stop_label}</Badge>
             <span className="text-sm font-medium">
               via {it.waypoint.city} ({it.waypoint.iata})
             </span>
@@ -55,13 +66,17 @@ export function ItineraryCard({
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
             <span className="flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5" aria-hidden />
-              {duration(it.layover_minutes)} in {it.waypoint.city}
-              <span className="opacity-70">(minimum {duration(it.mct_minutes)})</span>
+              {stopover ? (
+                <MoonStar className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <Clock className="h-3.5 w-3.5" aria-hidden />
+              )}
+              {stopover ? `${stay(it.layover_minutes)} to explore ${it.waypoint.city}` : `${duration(it.layover_minutes)} in ${it.waypoint.city}`}
+              {!stopover && <span className="opacity-70">(minimum {duration(it.mct_minutes)})</span>}
             </span>
             <span className="flex items-center gap-1.5">
               <Luggage className="h-3.5 w-3.5" aria-hidden />
-              Collect and re-check bags
+              {stopover ? "Collect bags; lodging not included" : "Collect and re-check bags"}
             </span>
           </div>
 
@@ -73,6 +88,22 @@ export function ItineraryCard({
             ))}
             <li>• Total journey {duration(it.total_duration_minutes)}</li>
           </ul>
+
+          {(it.visa || it.notices.length > 0) && (
+            <ul className="space-y-0.5 rounded-md border px-3 py-2 text-xs">
+              {it.visa && (
+                <li className={visaTone}>
+                  <Info className="mr-1 inline h-3.5 w-3.5" aria-hidden />
+                  Entry at {it.waypoint.city}: {it.visa.note}
+                </li>
+              )}
+              {it.notices.map((n) => (
+                <li key={n} className="text-muted-foreground">
+                  • {n}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
 
         <div className="flex flex-col gap-3 lg:w-64 lg:border-l lg:pl-5">
@@ -90,8 +121,22 @@ export function ItineraryCard({
               {money(leg1.price, it.currency)} + {money(leg2.price, it.currency)}
               {passengers > 1 ? ` for ${passengers} travellers` : ""}
             </div>
+            {it.service_fee > 0 && (
+              <div className="mt-1 text-xs text-muted-foreground">
+                Splicer fee {money(it.service_fee, it.currency)} · you still save{" "}
+                <span className="font-semibold text-foreground">{money(it.savings_after_fee, it.currency)}</span>
+              </div>
+            )}
           </div>
-          <CheckoutPanel itinerary={it} passengers={passengers} sandbox={sandbox} />
+          <UnlockPanel itinerary={it} searchId={searchId} sandbox={sandbox} />
+          {leg1.source !== "ignav" && (
+            <details className="text-xs text-muted-foreground">
+              <summary className="cursor-pointer">Book both tickets here instead (beta)</summary>
+              <div className="pt-2">
+                <CheckoutPanel itinerary={it} passengers={passengers} sandbox={sandbox} />
+              </div>
+            </details>
+          )}
         </div>
       </div>
     </Card>

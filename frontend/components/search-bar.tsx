@@ -6,8 +6,16 @@ import { ArrowLeftRight, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import type { Airport, SearchParams } from "@/lib/types";
+
+const STOP_CHOICES = [
+  { value: "any", label: "Any length", hint: "recommended" },
+  { value: "0", label: "Same day" },
+  { value: "1", label: "Next day" },
+  { value: "2", label: "2 days" },
+  { value: "3", label: "3 days" },
+];
 
 /** Accepts "JFK" or a datalist pick like "JFK — New York". */
 function toIata(value: string) {
@@ -30,7 +38,8 @@ export function SearchBar({
   const [departure, setDeparture] = useState(initial.departure_date ?? "");
   const [returning, setReturning] = useState(initial.return_date ?? "");
   const [passengers, setPassengers] = useState(String(initial.passengers ?? 1));
-  const [stopover, setStopover] = useState(initial.stopover_mode ?? false);
+  const [stop, setStop] = useState(initial.stop_nights?.length === 1 ? String(initial.stop_nights[0]) : "any");
+  const [nationality, setNationality] = useState(initial.nationality ?? "");
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
@@ -45,7 +54,10 @@ export function SearchBar({
 
     const qs = new URLSearchParams({ origin: o, destination: d, departure_date: departure, passengers });
     if (returning) qs.set("return_date", returning);
-    if (stopover) qs.set("stopover_mode", "1");
+    if (stop !== "any") qs.set("stop", stop);
+    const nat = nationality.trim().toUpperCase();
+    if (nat && !/^[A-Z]{2}$/.test(nat)) return setError("Passport country is a 2-letter code, e.g. US or IN.");
+    if (nat) qs.set("nationality", nat);
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
@@ -64,7 +76,7 @@ export function SearchBar({
         ))}
       </datalist>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_1fr_1fr_1fr_5.5rem]">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_auto_1fr_1fr_1fr_5.5rem_6rem]">
         <div className="space-y-1.5">
           <Label htmlFor="origin">From</Label>
           <Input
@@ -128,18 +140,43 @@ export function SearchBar({
             onChange={(e) => setPassengers(e.target.value)}
           />
         </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="nationality">Passport (optional)</Label>
+          <Input
+            id="nationality"
+            placeholder="US"
+            maxLength={2}
+            value={nationality}
+            onChange={(e) => setNationality(e.target.value.toUpperCase())}
+          />
+        </div>
       </div>
 
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <label htmlFor="stopover" className="flex cursor-pointer items-center gap-3">
-          <Switch id="stopover" checked={stopover} onCheckedChange={setStopover} />
-          <span className="text-sm">
-            <span className="font-medium">Stopover mode</span>
-            <span className="block text-muted-foreground">
-              Turn the layover into a visit: 8 hours to 3 days in the waypoint city.
-            </span>
-          </span>
-        </label>
+        <fieldset className="space-y-1.5">
+          <legend className="text-sm font-medium">Stop in between</legend>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup">
+            {STOP_CHOICES.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                role="radio"
+                aria-checked={stop === c.value}
+                onClick={() => setStop(c.value)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-sm transition-colors",
+                  stop === c.value ? "border-accent bg-accent text-accent-foreground" : "hover:bg-muted",
+                )}
+              >
+                {c.label}
+                {c.hint && <span className="ml-1 text-xs opacity-75">({c.hint})</span>}
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Longer stops often unlock cheaper fares, plus a free extra city.
+          </p>
+        </fieldset>
         <Button type="submit" variant="accent" size="lg" disabled={pending} className="sm:min-w-40">
           {pending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
           {pending ? "Searching…" : "Find savings"}

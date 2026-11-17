@@ -128,3 +128,32 @@ _ROWS = [
 ]
 
 AIRPORTS: Dict[str, Airport] = {r[0]: Airport(*r) for r in _ROWS}
+
+
+# ----------------------------------------------------------------- world list
+
+WORLD_CSV = __import__("pathlib").Path(__file__).with_name("airports_world.csv")
+
+
+def load_world_airports(path=None) -> Dict[str, Airport]:
+    """Every large/medium airport with scheduled service (~3,200), from OurAirports.
+
+    Built by scripts/build_airports.py. Falls back to the 78-airport seed if the
+    file is missing.
+    """
+    import csv
+
+    p = path or WORLD_CSV
+    try:
+        with open(p, newline="", encoding="utf-8") as f:
+            out = {
+                r["iata"]: Airport(
+                    r["iata"], r["name"], r["city"], r["country"],
+                    float(r["lat"]), float(r["lon"]), r["tz"], float(r["pax_m"]),
+                )
+                for r in csv.DictReader(f)
+            }
+    except FileNotFoundError:
+        return dict(AIRPORTS)
+    out.update(AIRPORTS)  # curated seed rows win
+    return out

@@ -1,4 +1,5 @@
 export type RiskLevel = "low" | "medium" | "high";
+export type SpliceMode = "express" | "stopover";
 
 export interface Airport {
   iata: string;
@@ -25,6 +26,15 @@ export interface FlightOffer {
   price: number;
   currency: string;
   source: string;
+  checked_bags?: number | null;
+}
+
+export type VisaStatus = "ok" | "action" | "blocked" | "unknown";
+
+export interface VisaCheck {
+  status: VisaStatus;
+  requirement: string | null;
+  note: string;
 }
 
 export interface RiskAssessment {
@@ -37,6 +47,7 @@ export interface RiskAssessment {
 
 export interface Itinerary {
   id: string;
+  mode: SpliceMode;
   waypoint: Airport;
   legs: FlightOffer[];
   layover_minutes: number;
@@ -49,13 +60,24 @@ export interface Itinerary {
   savings_pct: number;
   protection_quote: { amount: number; currency: string } | null;
   currency: string;
+  stop_nights: number;
+  stop_label: string;
+  service_fee: number;
+  savings_after_fee: number;
+  fx_converted: boolean;
+  visa: VisaCheck | null;
+  notices: string[];
 }
 
 export interface Waypoint {
   airport: Airport;
   cross_track_km: number;
+  weekly_frequency: number | null;
   detour_ratio: number;
   traffic_score: number;
+  selected_by: "fare_memory" | "route_map" | "corridor" | "exploration";
+  estimated_total_usd: number | null;
+  priced: boolean;
 }
 
 export interface DirectionResult {
@@ -67,12 +89,32 @@ export interface DirectionResult {
   waypoints_considered: Waypoint[];
   combinations_evaluated: number;
   itineraries: Itinerary[];
+  stop_options: StopOption[];
+  provider_requests: number;
+  hidden_by_visa: number;
+}
+
+export interface StopOption {
+  nights: number;
+  label: string;
+  count: number;
+  best_savings: number;
+  best_spliced_price: number;
+  currency: string;
 }
 
 export interface SearchResponse {
   outbound: DirectionResult;
   inbound: DirectionResult | null;
-  meta: { inventory_source: string; waypoint_source: string; on_time_source: string; generated_at: string };
+  meta: {
+    inventory_source: string;
+    waypoint_source: string;
+    on_time_source: string;
+    generated_at: string;
+    fx_source: string;
+    fare_memory_observations: number;
+    search_id: string | null;
+  };
 }
 
 export interface BookingRecord {
@@ -101,4 +143,23 @@ export interface SearchParams {
   return_date?: string;
   stopover_mode: boolean;
   passengers: number;
+  nationality?: string;
+  /** Stop lengths to search: 0 same day, 1 next day, 2, 3. Omitted = every length. */
+  stop_nights?: number[];
+}
+
+export interface BookingLink {
+  provider_name: string;
+  url: string;
+  provider_type: string | null;
+}
+
+export interface UnlockResult {
+  status: "unlocked" | "payment_declined";
+  fee_charged: number;
+  currency: string;
+  payment_reference: string | null;
+  legs: { offer: FlightOffer; links: BookingLink[] }[];
+  message: string;
+  warnings: string[];
 }

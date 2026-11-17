@@ -1,0 +1,98 @@
+"""Pass 1: build a shortlist of split points for (almost) nothing.
+
+No paid searches happen here. Three free sources compete for the slots:
+
+  1. Fare memory  - airports with a stored price from the origin AND into the
+                    destination. Ranked by the remembered total; the strategy's
+                    "match both ends from fare memory".
+  2. Route map    - airports with flights from the origin and to the destination,
+                    even if Splicer has never priced them ("add airports with no
+                    history yet").
+  3. Corridor     - geometric prior along the great circle, so a cold start (no
+                    memory, no route map) still works.
+
+A few slots are always reserved for airports with no price history, so fare
+memory keeps growing instead of only re-checking past winners.
+"""
+from dataclasses import dataclass
+from datetime import date
+from typing import Dict, List, Optional
+
+from .config import Settings
+from .data.airports import Airport
+from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint
+
+
+@dataclass(frozen=True)
+class Candidate:
+    waypoint: Waypoint
+    selected_by: str                     # fare_memory | route_map | corridor | exploration
+    est_usd_cents_pp: Optional[int] = None
+
+
+class Pass1Planner:
+    def __init__(self, settings: Settings, repo: InMemoryWaypointRepository, fare_memory=None, route_map=None):
+        self.s = settings
+        self.repo = repo
+        self.memory = fare_memory
+        self.routes = route_map
+
+    def _airport(self, iata: str) -> Optional[Airport]:
+        try:
+            return self.repo.get_airport(iata)
+        except KeyError:
+            return None
+
+    def plan(self, origin: Airport, dest: Airport, on: date, baseline_usd_pp: Optional[int]) -> List[Candidate]:
+        s = self.s
+        slots = s.pass2_hubs
+        chosen: Dict[str, Candidate] = {}
+        too_expensive = set()
+
+        # 1. Fare memory: both ends priced before.
+        out_mem = self.memory.from_origin(origin.iata, on) if self.memory else {}
+        in_mem = self.memory.into_dest(dest.iata, on) if self.memory else {}
+        remembered = sorted(
+            ((out_mem[h] + in_mem[h], h) for h in set(out_mem) & set(in_mem) if h not in (origin.iata, dest.iata))
+        )
+        memory_slots = max(0, slots - s.exploration_hubs)
+        for est, h in remembered:
+            if len(chosen) >= memory_slots:
+                break
+            if baseline_usd_pp is not None and est >= baseline_usd_pp * s.memory_slack:
+                too_expensive.add(h)
+                continue
+            ap = self._airport(h)
+            wp = make_waypoint(origin, dest, ap, s) if ap else None
+            if wp:
+                chosen[h] = Candidate(wp, "fare_memory", est)
+
+        # 2 + 3. Unpriced candidates: route-map neighbours and the corridor prior, ranked together.
+        pool: Dict[str, Candidate] = {}
+        if self.routes is not None:
+            both = set(self.routes.destinations_from(origin.iata)) & set(self.routes.origins_into(dest.iata))
+            for h in both:
+                ap = self._airport(h)
+                if not ap:
+                    continue
+                f1 = self.routes.weekly_frequency(origin, ap)
+                f2 = self.routes.weekly_frequency(ap, dest)
+                freq = min(f1, f2) if f1 is not None and f2 is not None else None
+                wp = make_waypoint(origin, dest, ap, s, freq)
+                if wp:
+                    pool[h] = Candidate(wp, "route_map")
+        for wp in self.repo.find_waypoints(origin, dest, limit=s.prior_pool):
+            pool.setdefault(wp.airport.iata, Candidate(wp, "corridor"))
+
+        ranked = sorted(
+            (c for h, c in pool.items() if h not in chosen and h not in too_expensive),
+            key=lambda c: (c.selected_by != "route_map", -c.waypoint.traffic_score, c.waypoint.airport.iata),
+        )
+        for c in ranked:
+            if len(chosen) >= slots:
+                break
+            h = c.waypoint.airport.iata
+            never_priced = h not in out_mem and h not in in_mem
+            label = "exploration" if never_priced and (out_mem or in_mem) else c.selected_by
+            chosen[h] = Candidate(c.waypoint, label, None)
+        return list(chosen.values())

@@ -11,41 +11,95 @@ from .arbitrage import airport_out
 from .checkout import BookingQueue, CheckoutService, CheckoutValidationError
 from .config import Settings, get_settings
 from .engine import SplicerEngine
-from .models import AirportOut, CheckoutRequest, CheckoutResult, SearchRequest, SearchResponse
-from .providers.flights import DuffelFlightProvider, MockFlightProvider
+from .data.airports import AIRPORTS, load_world_airports
+from .fx import FxRates
+from .models import (
+    AirportOut,
+    CheckoutRequest,
+    CheckoutResult,
+    CheckoutStatus,
+    SearchRequest,
+    SearchResponse,
+    UnlockRequest,
+    UnlockResult,
+)
+from .providers.flights import DuffelFlightProvider, FlightProvider, IgnavFlightProvider, MockFlightProvider
 from .providers.services import (
+    DefaultOnTimeProvider,
     MockInsuranceProvider,
     MockOnTimeProvider,
     MockPaymentGateway,
     StripePaymentGateway,
 )
-from .waypoints import InMemoryWaypointRepository, PostGISWaypointRepository, UnknownAirport
+from .store import FareMemory, LocalStore, RouteMap, Telemetry
+from .unlock import UnlockService, UnlockValidationError
+from .visa import VisaChecker
+from .waypoints import InMemoryWaypointRepository, MockRouteGraph, PostGISWaypointRepository, UnknownAirport
+
+
+def pick_flight_provider(settings: Settings) -> FlightProvider:
+    ttl = dict(offer_ttl_seconds=settings.offer_ttl_seconds, cache_ttl_seconds=settings.price_cache_ttl_seconds)
+    choice = settings.flight_provider
+    if choice == "auto":
+        choice = "duffel" if settings.duffel_api_token else "ignav" if settings.ignav_api_key else "mock"
+    if choice == "duffel":
+        if not settings.duffel_api_token:
+            raise RuntimeError("SPLICER_FLIGHT_PROVIDER=duffel needs DUFFEL_API_TOKEN")
+        return DuffelFlightProvider(settings.duffel_api_token, **ttl)
+    if choice == "ignav":
+        if not settings.ignav_api_key:
+            raise RuntimeError("SPLICER_FLIGHT_PROVIDER=ignav needs IGNAV_API_KEY")
+        return IgnavFlightProvider(settings.ignav_api_key, **ttl)
+    return MockFlightProvider(**ttl)
 
 
 def build_services(settings: Settings) -> dict:
     """Pick real adapters where credentials exist, mocks everywhere else."""
-    ttl = dict(offer_ttl_seconds=settings.offer_ttl_seconds, cache_ttl_seconds=settings.price_cache_ttl_seconds)
-    flights = (
-        DuffelFlightProvider(settings.duffel_api_token, **ttl)
-        if settings.duffel_api_token
-        else MockFlightProvider(**ttl)
-    )
-    waypoints = (
-        PostGISWaypointRepository(settings) if settings.database_url else InMemoryWaypointRepository(settings)
-    )
+    flights = pick_flight_provider(settings)
+    live = flights.name != "mock"
+
+    store = LocalStore(settings.store_path)
+    fx = FxRates()
+    if live and settings.fx_live:
+        fx.refresh()
+    fare_memory = FareMemory(store, fx)
+    route_map = RouteMap(store)
+    telemetry = Telemetry(store)
+    if live:
+        flights.observer = fare_memory.record   # every live price becomes fare memory
+
+    # The mock inventory is built around the 78 curated airports; live data gets the world list.
+    use_world = settings.airports == "world" or (settings.airports == "auto" and live)
+    airports = load_world_airports() if use_world else dict(AIRPORTS)
+    if settings.database_url:
+        waypoints = PostGISWaypointRepository(settings)
+    else:
+        waypoints = InMemoryWaypointRepository(settings, airports=airports, graph=route_map if live else MockRouteGraph())
+
     payments = (
         StripePaymentGateway(settings.stripe_secret_key) if settings.stripe_secret_key else MockPaymentGateway()
     )
     insurance = MockInsuranceProvider()
-    on_time = MockOnTimeProvider()
+    on_time = DefaultOnTimeProvider() if live else MockOnTimeProvider()
     queue = BookingQueue(settings.booking_workers, settings.booking_timeout_seconds, settings.booking_max_attempts)
+    engine = SplicerEngine(
+        settings, waypoints, flights, on_time, insurance,
+        fare_memory=fare_memory if live else None, route_map=route_map if live else None,
+        fx=fx, visa=VisaChecker(), telemetry=telemetry,
+    )
     return {
         "flights": flights,
         "waypoints": waypoints,
         "payments": payments,
         "queue": queue,
-        "engine": SplicerEngine(settings, waypoints, flights, on_time, insurance),
+        "store": store,
+        "fare_memory": fare_memory,
+        "route_map": route_map,
+        "telemetry": telemetry,
+        "fx": fx,
+        "engine": engine,
         "checkout": CheckoutService(settings, flights, payments, insurance, queue, on_time, waypoints),
+        "unlock": UnlockService(settings, flights, payments, telemetry),
     }
 
 
@@ -88,6 +142,9 @@ async def health(svc: dict = Depends(services)):
         "inventory": svc["flights"].name,
         "waypoints": svc["waypoints"].source,
         "payments": svc["payments"].name,
+        "fx": svc["fx"].source,
+        "fare_memory_observations": svc["fare_memory"].size(),
+        "service_fee_usd": get_settings().service_fee_usd,
     }
 
 
@@ -116,6 +173,8 @@ async def search_get(
     return_date: Optional[date] = None,
     stopover_mode: bool = False,
     passengers: int = 1,
+    nationality: Optional[str] = None,
+    stop: Optional[str] = Query(None, description="any, or stop lengths: 0 same day, 1 next day, 2, 3; e.g. 1,2"),
     svc: dict = Depends(services),
 ):
     try:
@@ -126,6 +185,8 @@ async def search_get(
             return_date=return_date,
             stopover_mode=stopover_mode,
             passengers=passengers,
+            nationality=nationality,
+            stop_nights=stop,
         )
     except ValidationError as e:
         raise HTTPException(status_code=422, detail=[
@@ -137,6 +198,26 @@ async def search_get(
 @app.post("/api/checkout", response_model=CheckoutResult)
 async def checkout(req: CheckoutRequest, svc: dict = Depends(services)):
     try:
-        return await svc["checkout"].execute(req)
+        result = await svc["checkout"].execute(req)
     except CheckoutValidationError as e:
         raise HTTPException(status_code=409, detail=str(e))
+    if result.status == CheckoutStatus.confirmed:
+        svc["telemetry"].funnel("booking", result.payment_reference)
+    return result
+
+
+@app.post("/api/unlock", response_model=UnlockResult)
+async def unlock(req: UnlockRequest, svc: dict = Depends(services)):
+    """Launch lever: pay the flat fee, get booking links for each ticket."""
+    try:
+        return await svc["unlock"].execute(req)
+    except UnlockValidationError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/metrics")
+async def metrics(days: int = Query(30, ge=1, le=365), svc: dict = Depends(services)):
+    """Unit economics: searches per conversion, paid requests per search, estimated Duffel excess fees."""
+    out = svc["telemetry"].summary(days)
+    out["fare_memory_observations"] = svc["fare_memory"].size()
+    return out

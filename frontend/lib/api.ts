@@ -20,6 +20,8 @@ function describe(detail: unknown): string {
 export async function searchFlights(params: SearchParams): Promise<SearchOutcome> {
   const body: Record<string, unknown> = { ...params };
   if (!params.return_date) delete body.return_date;
+  if (!params.nationality) delete body.nationality;
+  if (!params.stop_nights?.length) delete body.stop_nights;
   try {
     const res = await fetch(`${BACKEND_URL}/api/search`, {
       method: "POST",

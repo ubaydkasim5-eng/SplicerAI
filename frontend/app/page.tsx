@@ -15,6 +15,11 @@ function parse(sp: RawParams): SearchParams | null {
   const departure_date = first(sp.departure_date);
   if (!origin || !destination || !departure_date) return null;
   const pax = Number.parseInt(first(sp.passengers) ?? "1", 10);
+  const nat = first(sp.nationality)?.trim().toUpperCase();
+  const stop = (first(sp.stop) ?? "any")
+    .split(",")
+    .map((x) => Number.parseInt(x, 10))
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 3);
   return {
     origin,
     destination,
@@ -22,6 +27,8 @@ function parse(sp: RawParams): SearchParams | null {
     return_date: first(sp.return_date) || undefined,
     stopover_mode: ["1", "true"].includes(first(sp.stopover_mode) ?? ""),
     passengers: Number.isFinite(pax) ? Math.min(9, Math.max(1, pax)) : 1,
+    nationality: nat && /^[A-Z]{2}$/.test(nat) ? nat : undefined,
+    stop_nights: stop.length ? stop : undefined,
   };
 }
 
@@ -69,6 +76,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
             result={outcome.data.outbound}
             passengers={query.passengers}
             sandbox={outcome.data.meta.inventory_source === "mock"}
+            searchId={outcome.data.meta.search_id}
           />
           {outcome.data.inbound && (
             <DirectionResults
@@ -76,6 +84,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
               result={outcome.data.inbound}
               passengers={query.passengers}
               sandbox={outcome.data.meta.inventory_source === "mock"}
+              searchId={outcome.data.meta.search_id}
             />
           )}
         </div>

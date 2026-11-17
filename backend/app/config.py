@@ -18,6 +18,12 @@ class Settings:
     duffel_api_token: Optional[str] = None
     database_url: Optional[str] = None
     stripe_secret_key: Optional[str] = None
+    ignav_api_key: Optional[str] = None
+    airlabs_api_key: Optional[str] = None
+    flight_provider: str = "auto"           # auto | duffel | ignav | mock
+    store_path: str = ":memory:"            # SQLite: fare memory, route map, telemetry
+    airports: str = "seed"                  # seed (78 curated) | world (~3,200, OurAirports)
+    fx_live: bool = False
     cors_origins: List[str] = field(default_factory=lambda: ["http://localhost:3000"])
 
     # Module B: corridor geometry
@@ -25,19 +31,37 @@ class Settings:
     corridor_min_half_width_km: float = 250.0
     corridor_max_half_width_km: float = 2500.0
     max_detour_ratio: float = 1.40          # (A->H + H->B) / (A->B)
+    detour_decay: float = 0.06              # each extra 6% of detour divides a waypoint's score by e
     min_endpoint_distance_km: float = 200.0  # excludes same-metro airports as waypoints
     max_waypoints: int = 10
+    full_frequency_weekly: int = 21         # a waypoint needs 3 flights/day on its thinner leg for full weight
+
+    # Pass 1: shortlist built for free from fare memory, route map and geometry
+    pass2_hubs: int = 10                    # finalists priced live (strategy: 15-25 with real data)
+    exploration_hubs: int = 3               # of those, slots kept for airports with no price history
+    prior_pool: int = 60                    # geometric candidates considered before trimming
+    prior_traffic_weight: str = "linear"    # linear | log  (log stops big hubs crowding out small airports)
+    max_candidate_detour: float = 2.0       # memory / route-map candidates may sit outside the corridor
+    baseline_max_connections: int = 1
+    # Pass 2: live pricing
+    leg_max_connections: int = 0            # 1 lets each ticket itself connect (positioning, thin airports)
+    max_requests_per_direction: int = 80    # hard cap on paid searches per direction
+    memory_slack: float = 1.10              # memory estimate may be this much above baseline and still be tried
 
     # Module C: connection rules (minutes)
     international_mct_surcharge: int = 30   # immigration + customs on a self-transfer
     safety_buffer: int = 15                 # required on top of MCT
-    max_layover: int = 10 * 60
-    stopover_min_layover: int = 8 * 60
-    stopover_max_layover: int = 72 * 60
+    # Stop lengths. A splice is bucketed by how many hub-local calendar days pass
+    # between landing and taking off again: 0 = same day, 1 = next day, 2, 3 ...
+    same_day_min_layover: int = 4 * 60      # never rushed, even when MCT is short
+    same_day_max_layover: int = 12 * 60     # an overnight wait in the airport still counts as same day
+    day_stop_max_layover: int = 20 * 60     # land early, leave late the same day: a day in the city
+    stopover_min_layover: int = 12 * 60     # a "next day" stop must give a real night, not a 2 am hop
+    max_stop_nights: int = 3
 
     # Module E
     max_itineraries_per_waypoint: int = 3
-    max_results: int = 20
+    max_results: int = 20                   # per mode
 
     # Module F
     booking_workers: int = 4
@@ -47,6 +71,11 @@ class Settings:
     price_cache_ttl_seconds: int = 300
     offer_ttl_seconds: int = 30 * 60
 
+    # Launch monetization: flat fee to unlock a splice; splices that don't beat it are hidden
+    service_fee_usd: float = 0.0
+    min_savings_after_fee_usd: float = 0.0
+    hide_visa_blocked: bool = True
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
@@ -55,6 +84,20 @@ def get_settings() -> Settings:
         duffel_api_token=os.environ.get("DUFFEL_API_TOKEN") or None,
         database_url=os.environ.get("DATABASE_URL") or None,
         stripe_secret_key=os.environ.get("STRIPE_SECRET_KEY") or None,
+        ignav_api_key=os.environ.get("IGNAV_API_KEY") or None,
+        airlabs_api_key=os.environ.get("AIRLABS_API_KEY") or None,
+        flight_provider=os.environ.get("SPLICER_FLIGHT_PROVIDER", "auto").lower(),
+        store_path=os.environ.get("SPLICER_STORE_PATH", "data/splicer.sqlite3"),
+        airports=os.environ.get("SPLICER_AIRPORTS", "auto").lower(),
+        fx_live=os.environ.get("SPLICER_FX_LIVE", "1") != "0",
+        pass2_hubs=_int("SPLICER_PASS2_HUBS", 20),
+        exploration_hubs=_int("SPLICER_EXPLORATION_HUBS", 4),
+        leg_max_connections=_int("SPLICER_LEG_MAX_CONNECTIONS", 1),
+        baseline_max_connections=_int("SPLICER_BASELINE_MAX_CONNECTIONS", 2),
+        prior_traffic_weight=os.environ.get("SPLICER_PRIOR_TRAFFIC_WEIGHT", "log"),
+        max_requests_per_direction=_int("SPLICER_MAX_REQUESTS_PER_DIRECTION", 80),
+        service_fee_usd=_float("SPLICER_SERVICE_FEE_USD", 49.0),
+        min_savings_after_fee_usd=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_USD", 0.0),
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),
         max_detour_ratio=_float("SPLICER_MAX_DETOUR_RATIO", 1.40),

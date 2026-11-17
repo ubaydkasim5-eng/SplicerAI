@@ -13,8 +13,39 @@ class SearchRequest(BaseModel):
     destination: str = Field(..., description="Destination IATA code")
     departure_date: date
     return_date: Optional[date] = None
+    # Kept for older clients; stop_nights is the real control.
     stopover_mode: bool = False
+    # Stop lengths to search: 0 = same day, 1 = next day, 2, 3. None = all of them (recommended).
+    stop_nights: Optional[List[int]] = None
     passengers: int = Field(1, ge=1, le=9)
+    # ISO-2 passport country; enables the visa screen at the split point.
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
+
+    @field_validator("stop_nights", mode="before")
+    @classmethod
+    def _nights(cls, v):
+        if v is None or v == "" or v == "any":
+            return None
+        if isinstance(v, str):
+            v = [x for x in v.split(",") if x.strip()]
+        try:
+            out = sorted({int(x) for x in v})
+        except (TypeError, ValueError):
+            raise ValueError("stop_nights must be numbers 0-3, e.g. [0, 1]")
+        if not out:
+            return None
+        if out[0] < 0 or out[-1] > 3:
+            raise ValueError("stop_nights must be between 0 (same day) and 3")
+        return out
+
+    @field_validator("nationality", mode="before")
+    @classmethod
+    def _iso2(cls, v):
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        if not isinstance(v, str) or len(v.strip()) != 2 or not v.strip().isalpha():
+            raise ValueError("nationality must be a 2-letter country code")
+        return v.strip().upper()
 
     @field_validator("origin", "destination", mode="before")
     @classmethod
@@ -65,6 +96,7 @@ class FlightOffer(BaseModel):
     price_cents: int              # total for all passengers
     currency: str = "USD"
     source: str = "mock"
+    checked_bags: Optional[int] = None   # included checked bags per passenger, when the source says
 
     @computed_field
     @property
@@ -92,9 +124,13 @@ class RiskAssessment(BaseModel):
 
 class WaypointOut(BaseModel):
     airport: AirportOut
+    weekly_frequency: Optional[int] = None   # flights/week on the thinner of its two legs, if known
     cross_track_km: float
     detour_ratio: float
     traffic_score: float
+    selected_by: str = "corridor"            # fare_memory | route_map | corridor | exploration
+    estimated_total_usd: Optional[float] = None   # Pass 1 estimate from fare memory, per passenger
+    priced: bool = True                      # False when Pass 2 pruned it before pricing leg 2
 
 
 class Money(BaseModel):
@@ -102,8 +138,29 @@ class Money(BaseModel):
     currency: str
 
 
+class VisaStatus(str, Enum):
+    ok = "ok"
+    action = "action"        # e-visa / ETA / visa on arrival needed
+    blocked = "blocked"      # visa required
+    unknown = "unknown"
+
+
+class VisaCheck(BaseModel):
+    status: VisaStatus
+    requirement: Optional[str] = None
+    note: str
+
+
+class SpliceMode(str, Enum):
+    express = "express"      # Mode A: same-day connection
+    stopover = "stopover"    # Mode B: day-after / extended stay
+
+
 class Itinerary(BaseModel):
     id: str
+    mode: SpliceMode
+    stop_nights: int = 0                     # 0 same day, 1 next day, 2, 3
+    stop_label: str = "Same day"
     waypoint: AirportOut
     legs: List[FlightOffer]
     layover_minutes: int
@@ -116,6 +173,22 @@ class Itinerary(BaseModel):
     savings_pct: float
     protection_quote: Optional[Money] = None
     currency: str
+    # Launch lever: flat fee to unlock the spliced route; shown only when savings exceed it.
+    service_fee: float = 0.0
+    savings_after_fee: float = 0.0
+    fx_converted: bool = False               # a leg was priced in another currency and converted
+    visa: Optional[VisaCheck] = None
+    notices: List[str] = []
+
+
+class StopOption(BaseModel):
+    """One chip in the results header: the best splice for each stop length."""
+    nights: int
+    label: str
+    count: int
+    best_savings: float
+    best_spliced_price: float
+    currency: str
 
 
 class DirectionResult(BaseModel):
@@ -127,6 +200,9 @@ class DirectionResult(BaseModel):
     waypoints_considered: List[WaypointOut]
     combinations_evaluated: int
     itineraries: List[Itinerary]
+    stop_options: List[StopOption] = []
+    provider_requests: int = 0               # paid live searches spent on this direction
+    hidden_by_visa: int = 0
 
 
 class SearchMeta(BaseModel):
@@ -134,6 +210,9 @@ class SearchMeta(BaseModel):
     waypoint_source: str
     on_time_source: str
     generated_at: datetime
+    fx_source: str = "n/a"
+    fare_memory_observations: int = 0
+    search_id: Optional[str] = None
 
 
 class SearchResponse(BaseModel):
@@ -187,3 +266,33 @@ class CheckoutResult(BaseModel):
     protection_policy_id: Optional[str] = None
     warnings: List[str] = []
     message: str
+
+
+# ---------- Launch lever: unlock + deep links ----------
+
+class UnlockRequest(BaseModel):
+    leg_offer_ids: List[str] = Field(..., min_length=2, max_length=4)
+    payment_method: str = Field(..., description="Tokenised payment method for the service fee")
+    search_id: Optional[str] = None
+    idempotency_key: Optional[str] = Field(None, max_length=120)
+
+
+class BookingLink(BaseModel):
+    provider_name: str
+    url: str
+    provider_type: Optional[str] = None      # airline | third_party | search
+
+
+class UnlockedLeg(BaseModel):
+    offer: FlightOffer
+    links: List[BookingLink]
+
+
+class UnlockResult(BaseModel):
+    status: str                              # unlocked | payment_declined
+    fee_charged: float = 0.0
+    currency: str = "USD"
+    payment_reference: Optional[str] = None
+    legs: List[UnlockedLeg] = []
+    message: str
+    warnings: List[str] = []

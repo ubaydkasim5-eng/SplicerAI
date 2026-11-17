@@ -1,0 +1,106 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { ExternalLink, Loader2, Lock, Unlock } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { money } from "@/lib/utils";
+import type { Itinerary, UnlockResult } from "@/lib/types";
+
+/** Launch lever: pay the flat fee, get a booking link for each ticket. */
+export function UnlockPanel({
+  itinerary,
+  searchId,
+  sandbox,
+}: {
+  itinerary: Itinerary;
+  searchId?: string | null;
+  sandbox: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<UnlockResult | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const attemptKey = useRef<string>("");
+
+  async function unlock() {
+    if (!attemptKey.current) attemptKey.current = crypto.randomUUID();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leg_offer_ids: itinerary.legs.map((l) => l.id),
+          // TODO: collect a real card with Stripe Elements; the mock gateway accepts any token.
+          payment_method: "pm_mock_ok",
+          search_id: searchId ?? undefined,
+          idempotency_key: attemptKey.current,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        attemptKey.current = "";
+        setError(typeof json?.detail === "string" ? json.detail : "Could not unlock this route. Search again.");
+      } else if (json.status !== "unlocked") {
+        attemptKey.current = "";
+        setError(json.message);
+      } else {
+        setResult(json as UnlockResult);
+      }
+    } catch {
+      setError("The routing engine is unreachable.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (result) {
+    return (
+      <div className="space-y-2 rounded-md border p-3 text-xs">
+        <p className="font-medium">{result.message}</p>
+        {result.legs.map((leg, i) => (
+          <div key={leg.offer.id} className="space-y-1">
+            <p className="font-semibold">
+              Ticket {i + 1}: {leg.offer.origin} → {leg.offer.destination} · {leg.offer.flight_number} ·{" "}
+              {money(leg.offer.price, leg.offer.currency)}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {leg.links.map((l) => (
+                <a
+                  key={l.url}
+                  href={l.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded border px-2 py-1 hover:bg-muted"
+                >
+                  {l.provider_name} <ExternalLink className="h-3 w-3" aria-hidden />
+                </a>
+              ))}
+            </div>
+          </div>
+        ))}
+        {result.warnings.map((w) => (
+          <p key={w} className="text-muted-foreground">
+            {w}
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  const fee = itinerary.service_fee;
+  return (
+    <div className="space-y-1">
+      <Button onClick={unlock} disabled={busy} variant="accent" className="w-full">
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : fee > 0 ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+        {fee > 0 ? `Unlock route · ${money(fee, "USD")}` : "Get booking links"}
+      </Button>
+      {sandbox && <p className="text-[11px] text-muted-foreground">Sandbox: no card is charged.</p>}
+      {error && (
+        <p role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

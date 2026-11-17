@@ -8,3 +8,6 @@ node_modules/
 .next/
 .DS_Store
 *.tsbuildinfo
+backend/data/
+backend/results/
+splicer-backup-*.tar.gz

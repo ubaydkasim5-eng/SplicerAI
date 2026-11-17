@@ -32,6 +32,18 @@ class MockOnTimeProvider(OnTimeProvider):
         return round(0.62 + 0.33 * (int.from_bytes(h[:4], "big") / 2 ** 32), 3)
 
 
+class DefaultOnTimeProvider(OnTimeProvider):
+    """Flat industry-average prior until real on-time data (BTS / OAG / Cirium) is wired in.
+
+    Used with live inventory so risk badges don't show invented per-flight numbers.
+    """
+
+    name = "industry default (0.78)"
+
+    async def on_time_rate(self, offer: FlightOffer) -> float:
+        return 0.78
+
+
 # ----------------------------------------------------------------- payments
 
 class PaymentDeclined(Exception):

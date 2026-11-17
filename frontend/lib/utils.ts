@@ -15,6 +15,15 @@ export function duration(minutes: number) {
   return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
 }
 
+/** Long layovers read better in days: "1 day 16h". */
+export function stay(minutes: number) {
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return duration(minutes);
+  const d = Math.floor(hours / 24);
+  const h = hours % 24;
+  return `${d} day${d > 1 ? "s" : ""}${h ? ` ${h}h` : ""}`;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** Formats an airport-local ISO string ("2026-12-15T08:35") without any timezone conversion. */

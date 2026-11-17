@@ -4,10 +4,11 @@ MockFlightProvider is a deterministic synthetic inventory (same query -> same
 flights) so the whole engine runs offline. DuffelFlightProvider talks to the
 Duffel API and is selected automatically when DUFFEL_API_TOKEN is set.
 """
+import contextvars
 import hashlib
 import time
 from datetime import date, datetime, timedelta, timezone
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -15,6 +16,10 @@ import httpx
 from .. import geo
 from ..data.airports import AIRPORTS, Airport
 from ..models import FlightOffer, Passenger
+
+
+# Paid live searches made inside the current search (engine sets a fresh list per direction).
+REQUEST_COUNTER: contextvars.ContextVar = contextvars.ContextVar("splicer_requests", default=None)
 
 
 class BookingError(Exception):
@@ -63,6 +68,9 @@ class FlightProvider:
         self.offers = OfferStore(offer_ttl_seconds)
         self._cache_ttl = cache_ttl_seconds
         self._cache: Dict[tuple, Tuple[float, List[FlightOffer]]] = {}
+        # Called with (offers, date, passengers) after every live search: feeds fare memory.
+        self.observer: Optional[Callable[[List[FlightOffer], date, int], None]] = None
+        self.total_requests = 0
 
     async def search(
         self, origin: str, destination: str, on: date, passengers: int = 1, max_connections: int = 0
@@ -72,7 +80,16 @@ class FlightProvider:
         hit = self._cache.get(key)
         if hit and hit[0] > time.monotonic():
             return hit[1]
+        self.total_requests += 1
+        counter = REQUEST_COUNTER.get()
+        if counter is not None:
+            counter[0] += 1
         offers = await self._search(origin, destination, on, passengers, max_connections)
+        if self.observer and offers:
+            try:
+                self.observer(offers, on, passengers)
+            except Exception:  # memory is best-effort; never fail a search over it
+                pass
         self._cache[key] = (time.monotonic() + self._cache_ttl, offers)
         if len(self._cache) > 5000:
             self._cache.clear()
@@ -146,6 +163,13 @@ class MockFlightProvider(FlightProvider):
             return dist < 3500 and u < 0.6
         return dist < 2500 and u < 0.35
 
+    @staticmethod
+    def daily_flights(a: Airport, b: Airport, dist: float) -> int:
+        if not MockFlightProvider.has_nonstop(a, b, dist):
+            return 0
+        lo, hi = sorted((a.iata, b.iata))
+        return 2 + _hash("freq", lo, hi) % (4 if 1 in (a.tier, b.tier) else 2)
+
     async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
         a, b = self.airports.get(origin), self.airports.get(destination)
         if not a or not b or a.iata == b.iata:
@@ -155,9 +179,9 @@ class MockFlightProvider(FlightProvider):
         weekend = 1.08 if on.weekday() >= 4 else 1.0
         offers: List[FlightOffer] = []
 
-        if self.has_nonstop(a, b, dist):
+        count = self.daily_flights(a, b, dist)
+        if count:
             route_mult = 0.6 + 1.0 * _unit("route-price", lo, hi)
-            count = 2 + _hash("freq", lo, hi) % (4 if 1 in (a.tier, b.tier) else 2)
             for i in range(count):
                 code, cname, cmult = _CARRIERS[_hash("carrier", origin, destination, i) % len(_CARRIERS)]
                 per_pax = (35 + 0.085 * dist) * route_mult * cmult * weekend
@@ -283,6 +307,12 @@ class DuffelFlightProvider(FlightProvider):
             dep = self._to_utc(first["departing_at"], first["origin"].get("time_zone"))
             arr = self._to_utc(last["arriving_at"], last["destination"].get("time_zone"))
             carrier = first["marketing_carrier"]
+            checked = None
+            try:
+                bags = first["passengers"][0].get("baggages") or []
+                checked = sum(b.get("quantity", 0) for b in bags if b.get("type") == "checked")
+            except (KeyError, IndexError, TypeError, AttributeError):
+                pass
             return FlightOffer(
                 id=raw["id"],
                 origin=first["origin"]["iata_code"],
@@ -299,6 +329,7 @@ class DuffelFlightProvider(FlightProvider):
                 price_cents=int(round(float(raw["total_amount"]) * 100)),
                 currency=raw["total_currency"],
                 source=self.name,
+                checked_bags=checked,
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None
@@ -352,3 +383,116 @@ class DuffelFlightProvider(FlightProvider):
             r.raise_for_status()
         except httpx.HTTPError as e:
             raise BookingError(f"Cancellation failed: {e}")
+
+
+# --------------------------------------------------------------------------- ignav
+
+class IgnavFlightProvider(FlightProvider):
+    """Ignav fares API (https://ignav.com/docs): live consumer fares + booking links.
+
+    Search and link-out only - it cannot issue tickets, which is exactly the
+    launch model (fee to unlock, traveller books each leg on the airline/OTA).
+    Not exercised by the test-suite: verify with a real key before relying on it.
+    """
+
+    name = "ignav"
+    BASE = "https://ignav.com"
+
+    def __init__(self, api_key: str, market: str = "US", **kw):
+        super().__init__(**kw)
+        self.market = market
+        self.client = httpx.AsyncClient(
+            base_url=self.BASE, timeout=40.0,
+            headers={"X-Api-Key": api_key, "Content-Type": "application/json"},
+        )
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
+
+    async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
+        body = {
+            "origin": origin, "destination": destination, "departure_date": on.isoformat(),
+            "adults": passengers, "cabin_class": "economy", "max_stops": max_connections, "market": self.market,
+        }
+        try:
+            r = await self.client.post("/api/fares/one-way", json=body)
+            r.raise_for_status()
+        except httpx.HTTPError:
+            return []
+        offers: List[FlightOffer] = []
+        for raw in r.json().get("itineraries", []):
+            offer = self._parse(raw, origin, destination)
+            if offer:
+                offers.append(offer)
+                self.offers.put(offer, {"ignav_id": raw.get("ignav_id"), "departure_date": on.isoformat(),
+                                        "adults": passengers})
+        offers.sort(key=lambda o: o.price_cents)
+        return offers[:40]
+
+    @staticmethod
+    def _when(seg: dict, side: str) -> datetime:
+        utc = seg.get(f"{side}_time_utc")
+        if utc:
+            dt = datetime.fromisoformat(utc.replace("Z", "+00:00"))
+            return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+        local = datetime.fromisoformat(seg[f"{side}_time_local"])
+        if local.tzinfo:
+            return local.astimezone(timezone.utc)
+        tz = seg.get(f"{side}_timezone")
+        ap = AIRPORTS.get(seg.get(f"{side}_airport", ""))
+        return local.replace(tzinfo=ZoneInfo(tz or (ap.tz if ap else "UTC"))).astimezone(timezone.utc)
+
+    def _parse(self, raw: dict, origin: str, destination: str) -> Optional[FlightOffer]:
+        try:
+            leg = raw["outbound"]
+            segs = leg["segments"]
+            first, last = segs[0], segs[-1]
+            dep, arr = self._when(first, "departure"), self._when(last, "arrival")
+            code = first.get("marketing_carrier_code") or (leg.get("carrier") or "??")[:2]
+            number = first.get("flight_number") or ""
+            price = raw["price"]
+            bags = raw.get("bags") or {}
+            return FlightOffer(
+                id="ig_" + hashlib.sha1(str(raw["ignav_id"]).encode()).hexdigest()[:20],
+                origin=first.get("departure_airport") or origin,
+                destination=last.get("arrival_airport") or destination,
+                carrier_code=code,
+                carrier_name=leg.get("carrier") or first.get("operating_carrier_name") or code,
+                flight_number=number if number.startswith(code) else f"{code}{number}",
+                departs_at=dep,
+                arrives_at=arr,
+                departs_local=str(first.get("departure_time_local", ""))[:16],
+                arrives_local=str(last.get("arrival_time_local", ""))[:16],
+                duration_minutes=int((arr - dep).total_seconds() // 60),
+                stops=len(segs) - 1,
+                price_cents=int(round(float(price["amount"]) * 100)),
+                currency=price.get("currency", "USD"),
+                source=self.name,
+                checked_bags=bags.get("checked"),
+            )
+        except (KeyError, IndexError, ValueError, TypeError):
+            return None
+
+    async def booking_links(self, offer_id: str) -> List[dict]:
+        _, extra = self.offers.get(offer_id)
+        if not extra.get("ignav_id"):
+            return []
+        try:
+            r = await self.client.post("/api/fares/booking-links",
+                                       json={"ignav_id": extra["ignav_id"], "market": self.market})
+            r.raise_for_status()
+        except httpx.HTTPError:
+            return []
+        links = []
+        for opt in r.json().get("booking_options", []):
+            for link in opt.get("links", []):
+                if link.get("url"):
+                    links.append({"provider_name": link.get("provider_name", "Book"), "url": link["url"],
+                                  "provider_type": link.get("provider_type")})
+        return links
+
+    async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
+        raise BookingError("Ignav is search-only: book this leg through its booking link")
+
+    async def cancel(self, order_id: str) -> None:
+        raise BookingError("Ignav is search-only")
