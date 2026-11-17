@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeftRight, ArrowRight, Loader2, Minus, Plus } from "lucide-react";
-import { AirportField, resolveAirport } from "@/components/airport-field";
+import { AirportField } from "@/components/airport-field";
 import { Button } from "@/components/ui/button";
 import { COUNTRIES } from "@/lib/countries";
 import { cn } from "@/lib/utils";
@@ -18,18 +18,19 @@ const STOP_CHOICES = [
 ];
 
 export function SearchBar({
-  airports,
   initial,
+  initialAirports,
   minDate,
 }: {
-  airports: Airport[];
   initial: Partial<SearchParams>;
+  /** The origin and destination of the current search, resolved on the server. */
+  initialAirports: { origin: Airport | null; destination: Airport | null };
   minDate: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  const [origin, setOrigin] = useState(initial.origin ?? "");
-  const [destination, setDestination] = useState(initial.destination ?? "");
+  const [origin, setOrigin] = useState<Airport | null>(initialAirports.origin);
+  const [destination, setDestination] = useState<Airport | null>(initialAirports.destination);
   const [departure, setDeparture] = useState(initial.departure_date ?? "");
   const [returning, setReturning] = useState(initial.return_date ?? "");
   const [passengers, setPassengers] = useState(initial.passengers ?? 1);
@@ -39,10 +40,10 @@ export function SearchBar({
 
   function submit(e: React.FormEvent) {
     e.preventDefault();
-    const o = resolveAirport(airports, origin);
-    const d = resolveAirport(airports, destination);
-    if (!o) return setError("Choose where you're flying from.");
-    if (!d) return setError("Choose where you're flying to.");
+    const o = origin?.iata;
+    const d = destination?.iata;
+    if (!o) return setError("Choose where you're flying from in the list.");
+    if (!d) return setError("Choose where you're flying to in the list.");
     if (o === d) return setError("Origin and destination must differ.");
     if (!departure) return setError("Pick a departure date.");
     if (returning && returning < departure) return setError("Return date is before departure.");
@@ -73,12 +74,11 @@ export function SearchBar({
     >
       <div className="grid gap-2 lg:grid-cols-[2fr_1.15fr]">
         <div className="relative grid grid-cols-2 gap-2">
-          <AirportField label="From" value={origin} onChange={setOrigin} airports={airports} placeholder="New York" />
+          <AirportField label="From" value={origin} onChange={setOrigin} placeholder="New York" />
           <AirportField
             label="To"
             value={destination}
             onChange={setDestination}
-            airports={airports}
             placeholder="Delhi"
             className="pl-6"
           />

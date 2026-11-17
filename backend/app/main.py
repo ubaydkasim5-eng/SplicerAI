@@ -1,4 +1,5 @@
 """Splicer.ai HTTP API (Module A: input normalization & search controller)."""
+import unicodedata
 from contextlib import asynccontextmanager
 from datetime import date
 from typing import List, Optional
@@ -148,16 +149,51 @@ async def health(svc: dict = Depends(services)):
     }
 
 
+def _fold(text: str) -> str:
+    """Lower-case and strip accents, so "sao paulo" finds "São Paulo"."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def _match_rank(a, needle: str) -> Optional[int]:
+    """0 exact code, 1 city starts with, 2 code starts with, 3 name starts with,
+    4 a word in city/name starts with, 5 contains anywhere; None = no match."""
+    code, city, name = a.iata.lower(), _fold(a.city), _fold(a.name)
+    if code == needle:
+        return 0
+    if city.startswith(needle):
+        return 1
+    if code.startswith(needle):
+        return 2
+    if name.startswith(needle):
+        return 3
+    words = (city + " " + name).replace("-", " ").replace("/", " ").split()
+    if any(w.startswith(needle) for w in words):
+        return 4
+    keywords = _fold(a.keywords)
+    if any(w.strip().startswith(needle) for w in keywords.split(",")):
+        return 4
+    if needle in city or needle in name or needle in keywords:
+        return 5
+    return None
+
+
 @app.get("/api/airports", response_model=List[AirportOut])
-async def airports(q: Optional[str] = Query(None, max_length=40), svc: dict = Depends(services)):
+async def airports(
+    q: Optional[str] = Query(None, max_length=40),
+    limit: Optional[int] = Query(None, ge=1, le=100),
+    svc: dict = Depends(services),
+):
+    """Every airport, or the best matches for `q`: code, then city, then name,
+    with airports that have scheduled flights and more traffic first."""
     items = svc["waypoints"].all_airports()
-    if q:
-        needle = q.strip().lower()
-        items = [
-            a for a in items
-            if needle in a.iata.lower() or needle in a.city.lower() or needle in a.name.lower()
-        ]
-    return [airport_out(a) for a in sorted(items, key=lambda a: a.iata)]
+    needle = _fold(q.strip()) if q else ""
+    if not needle:
+        ordered = sorted(items, key=lambda a: a.iata)
+    else:
+        scored = [(r, a) for a in items if (r := _match_rank(a, needle)) is not None]
+        scored.sort(key=lambda t: (t[0], not t[1].scheduled, -t[1].pax_m, t[1].city, t[1].iata))
+        ordered = [a for _, a in scored]
+    return [airport_out(a) for a in (ordered[:limit] if limit else ordered)]
 
 
 @app.post("/api/search", response_model=SearchResponse)

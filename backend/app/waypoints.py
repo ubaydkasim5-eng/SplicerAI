@@ -203,7 +203,7 @@ class InMemoryWaypointRepository:
             dist, s.corridor_width_ratio, s.corridor_min_half_width_km, s.corridor_max_half_width_km
         )
         boxes = geo.corridor_bboxes(origin.point, dest.point, half_width)
-        inside = [ap for ap in self.airports.values() if geo.in_bboxes(ap.point, boxes)]
+        inside = [ap for ap in self.airports.values() if ap.scheduled and geo.in_bboxes(ap.point, boxes)]
         return rank_candidates(origin, dest, inside, s, self.graph, limit=limit)
 
 

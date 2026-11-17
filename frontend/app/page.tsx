@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Route, ShieldCheck, Split } from "lucide-react";
 import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
-import { listAirports, searchFlights } from "@/lib/api";
+import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
 
@@ -65,7 +65,11 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<RawParams> }) {
   const query = parse(await searchParams);
-  const [airports, outcome] = await Promise.all([listAirports(), query ? searchFlights(query) : null]);
+  const [origin, destination, outcome] = await Promise.all([
+    query ? getAirport(query.origin) : null,
+    query ? getAirport(query.destination) : null,
+    query ? searchFlights(query) : null,
+  ]);
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const inFourWeeks = new Date(now.getTime() + 28 * 864e5).toISOString().slice(0, 10);
@@ -119,7 +123,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
       </div>
 
       <main className="container -mt-20 space-y-10 pb-20">
-        <SearchBar key={JSON.stringify(query)} airports={airports} initial={query ?? {}} minDate={today} />
+        <SearchBar
+          key={JSON.stringify(query)}
+          initial={query ?? {}}
+          initialAirports={{ origin, destination }}
+          minDate={today}
+        />
 
         {outcome && !outcome.ok && (
           <p role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">

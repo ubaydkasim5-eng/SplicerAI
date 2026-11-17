@@ -1,6 +1,6 @@
 """Currency conversion so legs priced in different currencies can still be compared.
 
-Live ECB reference rates via frankfurter.app when reachable; otherwise a coarse
+Live ECB reference rates via frankfurter.dev when reachable; otherwise a coarse
 static fallback (good enough to rank, not to charge). Anything charged to a
 traveller is always charged in the offer's own currency.
 """
@@ -30,7 +30,7 @@ class FxRates:
 
     def refresh(self, timeout: float = 5.0) -> bool:
         try:
-            r = httpx.get("https://api.frankfurter.app/latest", params={"from": "USD"}, timeout=timeout)
+            r = httpx.get("https://api.frankfurter.dev/v1/latest", params={"from": "USD"}, timeout=timeout)
             r.raise_for_status()
             rates = r.json()["rates"]
         except Exception as e:  # network down, rate limit, bad payload: keep fallback
@@ -38,7 +38,7 @@ class FxRates:
             return False
         self.per_usd.update({k.upper(): float(v) for k, v in rates.items()})
         self.per_usd["USD"] = 1.0
-        self.source = "ECB via frankfurter.app"
+        self.source = "ECB via frankfurter.dev"
         return True
 
     def to_usd_cents(self, cents: int, currency: str) -> Optional[int]:

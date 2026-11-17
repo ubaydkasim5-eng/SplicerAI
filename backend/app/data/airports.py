@@ -19,6 +19,8 @@ class Airport:
     lon: float
     tz: str
     pax_m: float
+    scheduled: bool = True      # False: listed for search, never proposed as a split point
+    keywords: str = ""          # old names and nicknames, for search only
 
     @property
     def point(self) -> Tuple[float, float]:
@@ -150,10 +152,13 @@ def load_world_airports(path=None) -> Dict[str, Airport]:
                 r["iata"]: Airport(
                     r["iata"], r["name"], r["city"], r["country"],
                     float(r["lat"]), float(r["lon"]), r["tz"], float(r["pax_m"]),
+                    r.get("scheduled", "1") != "0", r.get("keywords") or "",
                 )
                 for r in csv.DictReader(f)
             }
     except FileNotFoundError:
         return dict(AIRPORTS)
-    out.update(AIRPORTS)  # curated seed rows win
+    # Curated seed rows win, but keep the world list's search keywords.
+    from dataclasses import replace
+    out.update({k: replace(a, keywords=out[k].keywords) if k in out else a for k, a in AIRPORTS.items()})
     return out

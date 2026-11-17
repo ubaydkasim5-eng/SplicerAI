@@ -37,11 +37,16 @@ export async function searchFlights(params: SearchParams): Promise<SearchOutcome
   }
 }
 
-export async function listAirports(): Promise<Airport[]> {
+/** One airport by its code, or null if the backend does not know it. */
+export async function getAirport(code: string): Promise<Airport | null> {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/airports`, { next: { revalidate: 3600 } });
-    return res.ok ? ((await res.json()) as Airport[]) : [];
+    const res = await fetch(`${BACKEND_URL}/api/airports?q=${encodeURIComponent(code)}&limit=1`, {
+      next: { revalidate: 3600 },
+    });
+    if (!res.ok) return null;
+    const [a] = (await res.json()) as Airport[];
+    return a && a.iata === code.toUpperCase() ? a : null;
   } catch {
-    return [];
+    return null;
   }
 }

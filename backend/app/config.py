@@ -1,8 +1,36 @@
-"""Runtime configuration, read once from environment variables."""
+"""Runtime configuration, read once from environment variables.
+
+Values in backend/.env are loaded first; anything already set in the real
+environment wins. Set SPLICER_DOTENV=0 to skip the file (the test-suite does,
+so it never spends live API requests).
+"""
 import os
 from dataclasses import dataclass, field
 from functools import lru_cache
+from pathlib import Path
 from typing import List, Optional
+
+DOTENV_PATH = Path(__file__).resolve().parents[1] / ".env"
+
+
+def load_dotenv(path: Path = DOTENV_PATH) -> None:
+    """Minimal KEY=VALUE reader: comments, blank lines, `export` and quotes handled."""
+    if os.environ.get("SPLICER_DOTENV") == "0" or not path.is_file():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        if line.startswith("export "):
+            line = line[len("export "):]
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        elif " #" in value:
+            value = value.split(" #", 1)[0].rstrip()
+        if key and value:
+            os.environ.setdefault(key, value)
 
 
 def _int(name: str, default: int) -> int:
@@ -29,9 +57,9 @@ class Settings:
     # Module B: corridor geometry
     corridor_width_ratio: float = 0.25      # half-width as a fraction of A->B distance
     corridor_min_half_width_km: float = 250.0
-    corridor_max_half_width_km: float = 2500.0
+    corridor_max_half_width_km: float = 4000.0  # 2500 cut Dubai on London-Sydney (3% detour, 3,200 km sideways)
     max_detour_ratio: float = 1.40          # (A->H + H->B) / (A->B)
-    detour_decay: float = 0.06              # each extra 6% of detour divides a waypoint's score by e
+    detour_decay: float = 0.08              # each extra 8% of detour divides a waypoint's score by e
     min_endpoint_distance_km: float = 200.0  # excludes same-metro airports as waypoints
     max_waypoints: int = 10
     full_frequency_weekly: int = 21         # a waypoint needs 3 flights/day on its thinner leg for full weight
@@ -79,6 +107,7 @@ class Settings:
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
+    load_dotenv()
     origins = os.environ.get("CORS_ORIGINS", "http://localhost:3000")
     return Settings(
         duffel_api_token=os.environ.get("DUFFEL_API_TOKEN") or None,
