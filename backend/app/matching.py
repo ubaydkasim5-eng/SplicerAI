@@ -16,7 +16,7 @@ class Connection:
     layover_minutes: int
     mct_minutes: int
     mode: SpliceMode = SpliceMode.express
-    stop_nights: int = 0          # 0 same day, 1 next day, 2, 3 ...
+    stop_nights: int = 0          # 0 same day, 1 next day
 
     @property
     def buffer_minutes(self) -> int:

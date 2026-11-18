@@ -144,6 +144,53 @@ def rank_candidates(
     return out[: limit or settings.max_waypoints]
 
 
+def rank_hubs(origin: Airport, dest: Airport, airports, settings: Settings) -> List[Waypoint]:
+    """Major hubs worth trying even when they sit far off the great circle.
+
+    Long-haul trips connect through a handful of big hubs (Istanbul, Doha, Dubai,
+    London...) that are often 10-20% out of the way, which the corridor prior
+    penalises too hard. Hubs are ranked by traffic with a much gentler detour
+    penalty, never behind either end, and within the normal detour limit.
+    """
+    a, b = origin.point, dest.point
+    dist = geo.haversine_km(a, b)
+    if not dist:
+        return []
+    out: List[Waypoint] = []
+    for h in airports:
+        if not h.scheduled or h.pax_m < settings.hub_min_pax_m or h.iata in (origin.iata, dest.iata):
+            continue
+        d_ah, d_hb = geo.haversine_km(a, h.point), geo.haversine_km(h.point, b)
+        if min(d_ah, d_hb) < settings.min_endpoint_distance_km:
+            continue
+        detour = (d_ah + d_hb) / dist
+        if detour > settings.max_detour_ratio:
+            continue
+        cross, along = geo.track_distances(a, b, h.point)
+        behind_dest = geo.track_distances(b, a, h.point)[1]
+        if min(along, behind_dest) < -0.05 * dist:
+            continue  # a backwards hop, e.g. Los Angeles on Dallas -> Islamabad
+        out.append((d_ah, d_hb, Waypoint(
+            airport=h, cross_track_km=round(cross, 1), along_track_km=round(along, 1),
+            detour_ratio=round(detour, 3),
+            traffic_score=round(math.log1p(h.pax_m) * math.exp(-(detour - 1) / settings.hub_detour_decay), 2),
+        )))
+    # Gateways first: the trips that matter connect at a big hub near one end
+    # (Doha/Dubai for South Asia, Singapore for Australia), then the biggest by score.
+    near_dest = [w for _, _, w in sorted(out, key=lambda t: (t[1], t[2].airport.iata))][:GATEWAYS]
+    near_origin = [w for _, _, w in sorted(out, key=lambda t: (t[0], t[2].airport.iata))][:GATEWAYS]
+    by_score = [w for _, _, w in sorted(out, key=lambda t: (-t[2].traffic_score, t[2].airport.iata))]
+    ordered, seen = [], set()
+    for w in [x for pair in zip(near_dest, near_origin) for x in pair] + near_dest + near_origin + by_score:
+        if w.airport.iata not in seen:
+            seen.add(w.airport.iata)
+            ordered.append(w)
+    return ordered
+
+
+GATEWAYS = 3   # major hubs nearest each end that always get a hub slot when free
+
+
 def _traffic(pax_m: float, weight: str) -> float:
     return math.log1p(pax_m) if weight == "log" else pax_m
 

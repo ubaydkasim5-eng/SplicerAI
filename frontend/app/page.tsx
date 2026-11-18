@@ -3,6 +3,8 @@ import { ArrowRight, Route, ShieldCheck, Split } from "lucide-react";
 import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
 import { TripVerdict } from "@/components/trip-verdict";
+import { RiskNotice } from "@/components/risk-consent";
+import { RoundTripSplitCard } from "@/components/round-trip-split-card";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
@@ -23,7 +25,7 @@ function parse(sp: RawParams): SearchParams | null {
   const stop = (first(sp.stop) ?? "any")
     .split(",")
     .map((x) => Number.parseInt(x, 10))
-    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 3);
+    .filter((n) => Number.isInteger(n) && n >= 0 && n <= 1);
   return {
     origin,
     destination,
@@ -52,7 +54,7 @@ const STEPS = [
   {
     icon: Split,
     title: "We pair two separate tickets",
-    body: "Same-day connections with hours to spare, or a stop of one to three nights if you want a free extra city.",
+    body: "Same-day connections with hours to spare, or an overnight stop when the next day's flight is cheaper.",
   },
   {
     icon: ShieldCheck,
@@ -144,7 +146,27 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 These are simulated flights and prices. Live inventory needs a Duffel API token.
               </p>
             )}
+            {(outcome.data.round_trip_splits.length > 0 ||
+              outcome.data.outbound.itineraries.length > 0 ||
+              (outcome.data.inbound?.itineraries.length ?? 0) > 0) && <RiskNotice />}
             {outcome.data.trip && <TripVerdict trip={outcome.data.trip} />}
+            {outcome.data.round_trip_splits.length > 0 && (
+              <section aria-labelledby="rt-splits" className="space-y-4">
+                <div>
+                  <h2 id="rt-splits" className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
+                    Round-trip splits
+                  </h2>
+                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+                    Two regular round trips: one to a hub, and a second from the hub to your destination. Long-haul
+                    round trips are often far cheaper than one-way tickets, so this is where the biggest savings
+                    usually are. Some options shift your dates by a day; every change is listed on the card.
+                  </p>
+                </div>
+                {outcome.data.round_trip_splits.map((sp, i) => (
+                  <RoundTripSplitCard key={sp.id} split={sp} best={i === 0} passengers={query.passengers} />
+                ))}
+              </section>
+            )}
             <DirectionResults
               title="Outbound"
               result={outcome.data.outbound}

@@ -37,6 +37,9 @@ DEFAULT_PAX = {"large_airport": 2.5, "medium_airport": 0.4, "small_airport": 0.1
 NO_SERVICE_PAX = 0.02
 ALWAYS = {"large_airport", "medium_airport"}            # kept even without the scheduled flag
 IF_SCHEDULED = {"small_airport", "seaplane_base"}       # kept only with scheduled service
+# OurAirports lists the town an airport sits in; travellers search for the city it serves.
+CITY_FIX = {"ISB": "Islamabad"}
+
 # Countries with no airport of known zone to borrow from (Ukraine's airports are all closed).
 COUNTRY_ZONE = {"UA": "Europe/Kyiv", "IO": "Indian/Chagos"}
 AIRPORT_ZONE = {"SIP": "Europe/Simferopol", "UKS": "Europe/Simferopol"}   # Crimea
@@ -105,7 +108,7 @@ def main(src: str) -> None:
                 {
                     "iata": iata,
                     "name": seed.name if seed else r["name"],
-                    "city": seed.city if seed else (r["municipality"] or r["name"]),
+                    "city": seed.city if seed else CITY_FIX.get(iata) or (r["municipality"] or r["name"]),
                     "country": r["iso_country"],
                     "lat": round(lat, 5),
                     "lon": round(lon, 5),

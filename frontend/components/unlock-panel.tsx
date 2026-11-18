@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { ExternalLink, Loader2, Lock, Unlock } from "lucide-react";
+import { RiskConsent } from "@/components/risk-consent";
 import { Button } from "@/components/ui/button";
 import { money } from "@/lib/utils";
 import type { Itinerary, UnlockResult } from "@/lib/types";
@@ -17,6 +18,7 @@ export function UnlockPanel({
   sandbox: boolean;
 }) {
   const [busy, setBusy] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [result, setResult] = useState<UnlockResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const attemptKey = useRef<string>("");
@@ -90,8 +92,9 @@ export function UnlockPanel({
 
   const fee = itinerary.service_fee;
   return (
-    <div className="space-y-1.5">
-      <Button onClick={unlock} disabled={busy} variant="accent" className="h-12 w-full">
+    <div className="space-y-2">
+      <RiskConsent id={`consent-${itinerary.id}`} checked={agreed} onChange={setAgreed} dark />
+      <Button onClick={unlock} disabled={busy || !agreed} variant="accent" className="h-12 w-full">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : fee > 0 ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
         {fee > 0 ? `Unlock route · ${money(fee, "USD")}` : "Get booking links"}
       </Button>

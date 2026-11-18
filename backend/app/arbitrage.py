@@ -89,14 +89,20 @@ def rank(itineraries: List[Itinerary], per_waypoint: int, limit: int) -> List[It
     """Sort by net savings descending (safer option wins ties).
 
     Each stop length keeps at most `per_waypoint` options through any one airport
-    and `limit` overall, so a cheap 3-day stop cannot crowd out same-day options
+    and `limit` overall, so cheap next-day options cannot crowd out same-day ones
     (or the reverse) and results stay geographically diverse.
     """
     key = lambda i: (-i.net_savings, -i.risk.score, i.total_duration_minutes)  # noqa: E731
     seen: Dict[tuple, int] = {}
     kept: Dict[int, int] = {}
+    flights: set = set()
     out: List[Itinerary] = []
     for it in sorted(itineraries, key=key):
+        # The same two flights can come back as separate listings: show them once (cheapest first).
+        same = tuple((l.flight_number, l.departs_at) for l in it.legs)
+        if same in flights:
+            continue
+        flights.add(same)
         slot = (it.stop_nights, it.waypoint.iata)
         if seen.get(slot, 0) >= per_waypoint or kept.get(it.stop_nights, 0) >= limit:
             continue

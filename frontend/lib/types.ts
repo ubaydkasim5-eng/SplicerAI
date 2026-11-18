@@ -27,6 +27,8 @@ export interface FlightOffer {
   currency: string;
   source: string;
   checked_bags?: number | null;
+  /** Airports where this ticket connects, in order. */
+  via?: string[];
 }
 
 export type VisaStatus = "ok" | "action" | "blocked" | "unknown";
@@ -102,7 +104,8 @@ export interface TripSummary {
   fees: number;
   best_split_total: number | null;
   fee_per_split: number;
-  verdict: "split" | "round_trip" | "one_ways" | "no_fares";
+  best_round_trip_split: number | null;
+  verdict: "split" | "round_trip_split" | "round_trip" | "one_ways" | "no_fares";
   message: string;
   hidden_not_cheaper: number;
   links: BookingLink[];
@@ -114,7 +117,7 @@ export interface Waypoint {
   weekly_frequency: number | null;
   detour_ratio: number;
   traffic_score: number;
-  selected_by: "fare_memory" | "route_map" | "corridor" | "exploration";
+  selected_by: "fare_memory" | "route_map" | "corridor" | "hub" | "exploration";
   estimated_total_usd: number | null;
   priced: boolean;
 }
@@ -146,6 +149,7 @@ export interface SearchResponse {
   outbound: DirectionResult;
   inbound: DirectionResult | null;
   trip: TripSummary | null;
+  round_trip_splits: RoundTripSplice[];
   meta: {
     inventory_source: string;
     waypoint_source: string;
@@ -184,7 +188,7 @@ export interface SearchParams {
   stopover_mode: boolean;
   passengers: number;
   nationality?: string;
-  /** Stop lengths to search: 0 same day, 1 next day, 2, 3. Omitted = every length. */
+  /** Stop lengths to search: 0 same day, 1 next day. Omitted = both. */
   stop_nights?: number[];
 }
 
@@ -202,4 +206,29 @@ export interface UnlockResult {
   legs: { offer: FlightOffer; links: BookingLink[] }[];
   message: string;
   warnings: string[];
+}
+
+/** Two regular round trips: home ⇄ hub, and hub ⇄ destination inside it. */
+export interface RoundTripSplice {
+  id: string;
+  hub: Airport;
+  to_hub: TripFare;
+  hub_to_destination: TripFare;
+  total: number;
+  currency: string;
+  baseline: number;
+  baseline_kind: "round_trip" | "one_ways";
+  savings: number;
+  savings_pct: number;
+  outbound_layover_minutes: number;
+  outbound_stop_label: string;
+  return_layover_minutes: number;
+  return_stop_label: string;
+  mct_minutes: number;
+  risk: RiskAssessment;
+  /** Empty = exactly the dates asked for. */
+  date_changes: string[];
+  to_hub_links: BookingLink[];
+  hub_to_destination_links: BookingLink[];
+  notices: string[];
 }

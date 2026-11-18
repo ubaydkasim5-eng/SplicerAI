@@ -13,8 +13,6 @@ const STOP_CHOICES = [
   { value: "any", label: "Any" },
   { value: "0", label: "Same day" },
   { value: "1", label: "Next day" },
-  { value: "2", label: "2 days" },
-  { value: "3", label: "3 days" },
 ];
 
 export function SearchBar({

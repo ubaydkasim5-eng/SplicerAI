@@ -10,15 +10,21 @@ import type { TripSummary } from "@/lib/types";
  */
 export function TripVerdict({ trip }: { trip: TripSummary }) {
   const cur = trip.currency;
-  const splitWins = trip.verdict === "split";
+  const splitWins = trip.verdict === "split" || trip.verdict === "round_trip_split";
   const rows = [
     { key: "round_trip", label: "Regular round-trip ticket", value: trip.round_trip?.price ?? null },
     { key: "one_ways", label: "Two regular one-way tickets", value: trip.one_ways_total },
     {
       key: "split",
-      label: "Best with Splicer",
-      value: splitWinsTotal(trip),
-      note: trip.fee_per_split > 0 ? `+ ${money(splitWins ? trip.fees : trip.fee_per_split, cur)} fee` : undefined,
+      label: "Best with one-way splits",
+      value: trip.verdict === "split" ? trip.best_total : trip.best_split_total,
+      note: trip.fee_per_split > 0 ? `+ ${money(trip.verdict === "split" ? trip.fees : trip.fee_per_split, cur)} fee` : undefined,
+    },
+    {
+      key: "round_trip_split",
+      label: "Best with round-trip splits",
+      value: trip.best_round_trip_split,
+      note: trip.fee_per_split > 0 && trip.best_round_trip_split !== null ? `+ ${money(trip.fee_per_split, cur)} fee` : undefined,
     },
   ];
   const regular = trip.baseline_kind === "round_trip" ? "the regular round-trip ticket" : "two regular one-way tickets";
@@ -37,7 +43,7 @@ export function TripVerdict({ trip }: { trip: TripSummary }) {
         ? `It costs ${money(trip.baseline ?? 0, cur)}. The cheapest trip using a split would cost ${money(lossBy, cur)} more, including our fee.`
         : `It costs ${money(trip.baseline ?? 0, cur)}. No split was found that makes the whole trip cheaper.`;
   const max = Math.max(...rows.map((r) => r.value ?? 0), 1);
-  const winner = splitWins ? "split" : trip.verdict;
+  const winner = trip.verdict;
 
   const title =
     trip.verdict === "split"
@@ -86,7 +92,7 @@ export function TripVerdict({ trip }: { trip: TripSummary }) {
         </div>
 
         <dl className="space-y-3 self-center">
-          {rows.map((r) => {
+          {rows.filter((r) => r.key !== "round_trip_split" || r.value !== null).map((r) => {
             const on = r.key === winner;
             return (
               <div key={r.key}>
@@ -151,9 +157,4 @@ export function TripVerdict({ trip }: { trip: TripSummary }) {
       )}
     </section>
   );
-}
-
-function splitWinsTotal(trip: TripSummary): number | null {
-  if (trip.verdict === "split") return trip.best_total;
-  return trip.best_split_total;
 }

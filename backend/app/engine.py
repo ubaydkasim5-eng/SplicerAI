@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import arbitrage, geo, links, risk
+from . import arbitrage, geo, links, risk, roundtrip
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -26,6 +26,7 @@ from .models import (
     Itinerary,
     SearchMeta,
     SearchRequest,
+    RoundTripSplice,
     SearchResponse,
     TripContext,
     TripFare,
@@ -63,6 +64,31 @@ class SplicerEngine:
         self.visa = visa
         self.telemetry = telemetry
         self.planner = Pass1Planner(settings, waypoints, fare_memory, route_map)
+        self._areas: dict = {}
+
+    # ------------------------------------------------------------------ backtracking
+
+    AREA_KM = 80.0   # airports this close count as the same city (LHR/LGW/STN, JFK/EWR/LGA)
+
+    def _area(self, ap: Airport) -> frozenset:
+        """Codes of every airport within AREA_KM of `ap`, including itself."""
+        hit = self._areas.get(ap.iata)
+        if hit is None:
+            hit = frozenset(
+                a.iata for a in self.waypoints.all_airports()
+                if a.iata == ap.iata or geo.haversine_km(ap.point, a.point) <= self.AREA_KM
+            )
+            self._areas[ap.iata] = hit
+        return hit
+
+    @staticmethod
+    def drop_backtracks(offers: List[FlightOffer], ends: frozenset) -> List[FlightOffer]:
+        """Remove tickets that connect through the trip's start or end city.
+
+        A ticket New York -> Delhi -> Halwara used as the first half of a New York ->
+        Delhi split flies over the destination and back again: never a real saving.
+        """
+        return [o for o in offers if not ends.intersection(o.via)]
 
     # ------------------------------------------------------------------ helpers
 
@@ -85,14 +111,20 @@ class SplicerEngine:
 
         tasks = [self._direction(origin, dest, req.departure_date, req)]
         if req.return_date:
+            # Return trips run their own logic as well: the regular round trip to beat,
+            # and round-trip splits through gateway hubs.
             tasks.append(self._direction(dest, origin, req.return_date, req))
             tasks.append(self._round_trip(origin, dest, req))
+            tasks.append(self._round_trip_split_fares(origin, dest, req))
         results = await asyncio.gather(*tasks)
         trip = None
+        rt_splits: List[RoundTripSplice] = []
         if req.return_date:
+            split_fares, split_requests = results.pop()
             round_trips, rt_requests = results.pop()
-            results[0].provider_requests += rt_requests
+            results[0].provider_requests += rt_requests + split_requests
             trip = self._whole_trip(results[0], results[1], round_trips, req)
+            rt_splits = await self._round_trip_splits(origin, dest, req, split_fares, trip)
 
         search_id = None
         if self.telemetry is not None:
@@ -109,6 +141,7 @@ class SplicerEngine:
             outbound=results[0],
             inbound=results[1] if len(results) > 1 else None,
             trip=trip,
+            round_trip_splits=rt_splits,
             meta=SearchMeta(
                 inventory_source=self.flights.name,
                 waypoint_source=self.waypoints.source,
@@ -155,6 +188,8 @@ class SplicerEngine:
             *(self.flights.search(origin.iata, c.waypoint.airport.iata, on, req.passengers,
                                   max_connections=s.leg_max_connections) for c in candidates)
         )
+        ends = self._area(origin) | self._area(dest)
+        leg1_lists = [self.drop_backtracks(leg1, ends) for leg1 in leg1_lists]
         survivors: List[Tuple[int, Candidate, List[FlightOffer]]] = []
         for c, leg1 in zip(candidates, leg1_lists):
             prices = [p for p in (self._in(o.price_cents, o.currency, baseline.currency) for o in leg1) if p is not None]
@@ -208,6 +243,88 @@ class SplicerEngine:
             max_connections=self.settings.baseline_max_connections,
         )
         return fares, counter[0]
+
+    async def _round_trip_split_fares(self, origin: Airport, dest: Airport, req: SearchRequest):
+        """Ticket A (home <-> hub) and ticket B (hub <-> destination) fares per gateway hub.
+
+        About 3-5 paid searches per hub: one for ticket A, then ticket B on the date
+        pairs that fit inside it. A hub with no flights to the destination costs two.
+        """
+        s = self.settings
+        counter = [0]
+        REQUEST_COUNTER.set(counter)
+        ends = self._area(origin) | self._area(dest)
+        hubs = roundtrip.gateway_hubs(origin, dest, self.waypoints.all_airports(), s)
+
+        async def per_hub(hub: Airport):
+            a = await self.flights.search_round_trip(origin.iata, hub.iata, req.departure_date, req.return_date,
+                                                     req.passengers, max_connections=s.baseline_max_connections)
+            a = [f for f in a if roundtrip.avoids(f, ends)][: s.rt_split_fares]
+            if not a:
+                return hub, [], []
+            pairs = roundtrip.ticket_b_dates(a[0], hub, req.return_date)
+            if not pairs:
+                return hub, a, []
+
+            async def b_on(out: date, back: date):
+                return await self.flights.search_round_trip(hub.iata, dest.iata, out, back, req.passengers,
+                                                            max_connections=s.leg_max_connections)
+            first = await b_on(*pairs[0])       # probe: no fares at all means no route, stop there
+            rest = await asyncio.gather(*(b_on(*p) for p in pairs[1:])) if first else []
+            b = [f for f in first + [x for r in rest for x in r] if roundtrip.avoids(f, ends)]
+            return hub, a, b
+
+        found = await asyncio.gather(*(per_hub(h) for h in hubs))
+        return found, counter[0]
+
+    async def _round_trip_splits(self, origin: Airport, dest: Airport, req: SearchRequest, fares,
+                                 trip: TripSummary) -> List[RoundTripSplice]:
+        """Keep round-trip splits that beat the whole-trip fare, and update the verdict."""
+        s = self.settings
+        if trip.baseline is None:
+            return []
+        cur = trip.currency
+        baseline = int(round(trip.baseline * 100))
+        fee = self._fee_cents(cur)
+        min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", cur) or 0
+        matches = []
+        for hub, a, b in fares:
+            for m in roundtrip.match(origin, hub, dest, a, b, s):
+                pa, pb = self._in(m.a.price_cents, m.a.currency, cur), self._in(m.b.price_cents, m.b.currency, cur)
+                if pa is None or pb is None:
+                    continue
+                total = pa + pb
+                if baseline - total <= 0 or ((fee or min_after) and baseline - total - fee <= min_after):
+                    continue
+                matches.append((total, m))
+        matches.sort(key=lambda t: t[0])
+        matches = matches[: 6 * s.rt_split_results]
+        flights = {f.id: f for _, m in matches for f in (m.a.outbound, m.b.inbound)}
+        rates = await asyncio.gather(*(self.on_time.on_time_rate(f) for f in flights.values()))
+        otp = dict(zip(flights.keys(), rates))
+        built = [
+            roundtrip.build(
+                m, origin, dest, total, baseline, trip.baseline_kind or "round_trip", cur, req.return_date,
+                trip.round_trip,
+                risk.assess(m.out_layover, m.mct, otp[m.a.outbound.id]),
+                risk.assess(m.back_layover, m.mct, otp[m.b.inbound.id]),
+            )
+            for total, m in matches
+        ]
+        splits = roundtrip.rank(built, per_hub=3, limit=s.rt_split_results)
+        if splits:
+            best = splits[0]
+            trip.best_round_trip_split = best.total
+            current = None if trip.best_total is None else trip.best_total + trip.fees
+            if current is None or best.total + fee / 100 < current:
+                trip.verdict = "round_trip_split"
+                trip.savings = best.savings
+                trip.fees = fee / 100
+                trip.best_total = best.total
+                regular = "the regular round-trip ticket" if trip.baseline_kind == "round_trip" else "two regular one-way tickets"
+                trip.message = (f"Two round-trip tickets through {best.hub.city} save {cur} {best.savings:,.2f} "
+                                f"against {regular} at {cur} {trip.baseline:,.2f}.")
+        return splits
 
     def _whole_trip(
         self, out: DirectionResult, back: DirectionResult, round_trips: List[TripFare], req: SearchRequest
@@ -374,7 +491,7 @@ class SplicerEngine:
             *(self.flights.search(hub.iata, dest.iata, d, req.passengers, max_connections=s.leg_max_connections)
               for d in days)
         )
-        leg2 = [o for day in leg2_by_day for o in day]
+        leg2 = self.drop_backtracks([o for day in leg2_by_day for o in day], self._area(origin) | self._area(dest))
         if not leg2:
             return 0, []
 

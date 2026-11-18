@@ -217,8 +217,16 @@ def test_world_airports_cover_secondary_cities():
     assert world["DXB"].pax_m == AIRPORTS["DXB"].pax_m                # curated seed wins
 
 
-def test_unlock_and_metrics_endpoints():
-    with TestClient(app) as c:
+def _client_with_fee(monkeypatch, fee: str):
+    from app.config import get_settings
+    monkeypatch.setenv("SPLICER_SERVICE_FEE_USD", fee)
+    get_settings.cache_clear()
+    return TestClient(app)
+
+
+def test_unlock_and_metrics_endpoints(monkeypatch):
+    # The optional paid unlock: a fee has to be configured, since the default is free.
+    with _client_with_fee(monkeypatch, "49") as c:
         day = (date.today() + timedelta(days=30)).isoformat()
         data = c.post("/api/search", json={"origin": "SEA", "destination": "MIA", "departure_date": day}).json()
         it = data["outbound"]["itineraries"][0]
@@ -266,17 +274,17 @@ def test_stop_options_summarise_best_per_length():
 
 
 def test_stop_param_validation_and_http():
-    assert SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, stop_nights="1,2").stop_nights == [1, 2]
+    assert SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, stop_nights="0,1").stop_nights == [0, 1]
     assert SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, stop_nights="any").stop_nights is None
     with pytest.raises(Exception):
-        SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, stop_nights=[5])
+        SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, stop_nights=[2])
     with TestClient(app) as c:
         r = c.get("/api/search", params={"origin": "SEA", "destination": "MIA",
-                                         "departure_date": DAY.isoformat(), "stop": "2"})
+                                         "departure_date": DAY.isoformat(), "stop": "1"})
         assert r.status_code == 200
-        assert all(i["stop_nights"] == 2 for i in r.json()["outbound"]["itineraries"])
+        assert all(i["stop_nights"] == 1 for i in r.json()["outbound"]["itineraries"])
         assert c.get("/api/search", params={"origin": "SEA", "destination": "MIA",
-                                            "departure_date": DAY.isoformat(), "stop": "9"}).status_code == 422
+                                            "departure_date": DAY.isoformat(), "stop": "2"}).status_code == 422
 
 
 def make_engine_mock():
@@ -289,13 +297,14 @@ def make_engine_mock():
 
 # ---------------------------------------------------------------- return trips
 
-def _return_search(fee: float = 0.0):
+def _return_search(fee: float = 0.0, rt_split_hubs: int = 3, origin="SEA", destination="MIA", days=7):
     from app.providers.flights import MockFlightProvider
     from app.waypoints import MockRouteGraph
-    settings = Settings(service_fee_usd=fee)
+    settings = Settings(service_fee_usd=fee, rt_split_hubs=rt_split_hubs)
     repo = InMemoryWaypointRepository(settings, graph=MockRouteGraph())
     eng = SplicerEngine(settings, repo, MockFlightProvider(), MockOnTimeProvider(), MockInsuranceProvider())
-    req = SearchRequest(origin="SEA", destination="MIA", departure_date=DAY, return_date=DAY + timedelta(days=7))
+    req = SearchRequest(origin=origin, destination=destination, departure_date=DAY,
+                        return_date=DAY + timedelta(days=days))
     return asyncio.run(eng.search(req))
 
 
@@ -327,7 +336,7 @@ def test_round_trip_ticket_beats_splits_when_it_is_cheaper(monkeypatch):
         return fares
 
     monkeypatch.setattr(MockFlightProvider, "_search_round_trip", cheap)
-    res = _return_search()
+    res = _return_search(rt_split_hubs=0)        # one-way splits only
     assert res.trip.verdict == "round_trip"
     assert res.trip.baseline_kind == "round_trip"
     assert res.outbound.itineraries == [] and res.inbound.itineraries == []
@@ -344,6 +353,125 @@ def test_return_trip_counts_every_splicer_fee():
             assert it.trip.other_fee == (49.0 if it.trip.other_kind == "split" else 0.0)
             assert it.savings_after_fee == pytest.approx(it.net_savings - 49.0 - it.trip.other_fee, abs=0.01)
             assert it.savings_after_fee > 0
-    assert trip.fees == pytest.approx(49.0 * [trip.best_outbound, trip.best_inbound].count("split"))
+    if trip.verdict == "round_trip_split":
+        assert trip.fees == pytest.approx(49.0)
+    else:
+        assert trip.fees == pytest.approx(49.0 * [trip.best_outbound, trip.best_inbound].count("split"))
     if trip.verdict == "split":
         assert trip.savings - trip.fees > 0
+
+
+def test_booking_links_are_free_by_default(monkeypatch):
+    monkeypatch.delenv("SPLICER_SERVICE_FEE_USD", raising=False)
+    with _client_with_fee(monkeypatch, "0") as c:
+        day = (date.today() + timedelta(days=30)).isoformat()
+        data = c.post("/api/search", json={"origin": "SEA", "destination": "MIA", "departure_date": day}).json()
+        it = data["outbound"]["itineraries"][0]
+        assert it["service_fee"] == 0 and it["savings_after_fee"] == it["net_savings"]
+        r = c.post("/api/unlock", json={"leg_offer_ids": [l["id"] for l in it["legs"]],
+                                        "payment_method": "pm_mock_decline"})
+        # No fee: nothing is charged, so even a declining card gets the links.
+        assert r.json()["status"] == "unlocked" and r.json()["fee_charged"] == 0
+
+
+def test_default_search_offers_only_same_day_and_next_day():
+    res = _return_search()
+    for direction in (res.outbound, res.inbound):
+        assert {i.stop_nights for i in direction.itineraries} <= {0, 1}
+        assert {o.nights for o in direction.stop_options} <= {0, 1}
+
+
+def test_tickets_that_fly_through_the_destination_are_dropped():
+    from app.engine import SplicerEngine
+    from app.waypoints import MockRouteGraph
+    from app.providers.flights import MockFlightProvider
+    eng = SplicerEngine(S, InMemoryWaypointRepository(S, graph=MockRouteGraph()), MockFlightProvider(),
+                        MockOnTimeProvider(), MockInsuranceProvider())
+    ends = eng._area(AIRPORTS["JFK"]) | eng._area(AIRPORTS["DEL"])
+    assert {"JFK", "EWR", "DEL"} <= ends                       # same-city airports count as the ends
+    assert "LHR" not in ends and "HWR" not in ends
+    t0 = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+    def ticket(id, via):
+        return FlightOffer(id=id, origin="JFK", destination="HWR", carrier_code="AI", carrier_name="Air India",
+                           flight_number="AI102", departs_at=t0, arrives_at=t0 + timedelta(hours=18),
+                           departs_local="2030-01-01T00:00", arrives_local="2030-01-01T18:00",
+                           duration_minutes=1080, stops=len(via), price_cents=80000, via=via)
+
+    kept = eng.drop_backtracks([ticket("via_del", ["DEL"]), ticket("via_lhr", ["LHR"]),
+                                ticket("via_ewr", ["EWR"]), ticket("nonstop", [])], ends)
+    assert [o.id for o in kept] == ["via_lhr", "nonstop"]
+
+
+def test_identical_flight_pairs_are_listed_once():
+    from app.arbitrage import rank
+    res = _return_search()
+    its = res.outbound.itineraries
+    assert its
+    twin = its[0].model_copy(update={"id": "twin", "net_savings": its[0].net_savings - 1})
+    ranked = rank([its[0], twin], per_waypoint=3, limit=20)
+    assert [i.id for i in ranked] == [its[0].id]
+    for direction in (res.outbound, res.inbound):
+        pairs = [tuple((l.flight_number, l.departs_at) for l in i.legs) for i in direction.itineraries]
+        assert len(pairs) == len(set(pairs))
+
+
+# ---------------------------------------------------------------- round-trip splits
+
+def test_round_trip_splits_fit_inside_ticket_a_and_beat_the_trip_fare():
+    from app.data.airports import AIRPORTS as A
+    from app.matching import self_transfer_mct
+    res = _return_search(origin="ORD", destination="FRA", days=14)
+    assert res.round_trip_splits, "expected at least one round-trip split on the mock inventory"
+    trip = res.trip
+    for sp in res.round_trip_splits:
+        a, b = sp.to_hub, sp.hub_to_destination
+        assert (a.outbound.origin, a.outbound.destination) == ("ORD", sp.hub.iata)
+        assert (b.outbound.origin, b.outbound.destination) == (sp.hub.iata, "FRA")
+        floor = self_transfer_mct(A["ORD"], A[sp.hub.iata], A["FRA"], Settings()) + Settings().safety_buffer
+        # Ticket B leaves after ticket A lands, and lands back before ticket A leaves, with time to transfer.
+        assert (b.outbound.departs_at - a.outbound.arrives_at).total_seconds() / 60 >= floor
+        assert (a.inbound.departs_at - b.inbound.arrives_at).total_seconds() / 60 >= floor
+        assert sp.total == pytest.approx(a.price + b.price)
+        assert sp.total < trip.baseline and sp.savings == pytest.approx(trip.baseline - sp.total, abs=0.01)
+        assert any("cancel the rest of that ticket" in n for n in sp.notices)
+    savings = [sp.savings for sp in res.round_trip_splits]
+    assert savings == sorted(savings, reverse=True)
+
+
+def test_round_trip_split_date_changes_are_spelled_out():
+    from datetime import datetime as dt
+    from app.data.airports import AIRPORTS as A
+    from app.models import FlightOffer, TripFare
+    from app.roundtrip import Match, date_changes
+
+    def leg(o, d, dep, arr):
+        return FlightOffer(id=f"{o}{d}{dep}", origin=o, destination=d, carrier_code="XX", carrier_name="X",
+                           flight_number="XX1", departs_at=dt.fromisoformat(dep + "+00:00"),
+                           arrives_at=dt.fromisoformat(arr + "+00:00"), departs_local=dep, arrives_local=arr,
+                           duration_minutes=60, price_cents=100)
+
+    def fare(out, back):
+        return TripFare(id=out.id + back.id, price_cents=100, currency="USD", outbound=out, inbound=back, source="t")
+
+    regular = fare(leg("DFW", "ISB", "2026-12-14T11:00", "2026-12-15T20:00"),
+                   leg("ISB", "DFW", "2026-12-28T04:00", "2026-12-28T18:00"))
+    a = fare(leg("DFW", "DXB", "2026-12-14T11:30", "2026-12-15T12:15"),
+             leg("DXB", "DFW", "2026-12-28T02:40", "2026-12-28T09:30"))
+    b = fare(leg("DXB", "ISB", "2026-12-15T21:00", "2026-12-16T01:00"),
+             leg("ISB", "DXB", "2026-12-27T18:00", "2026-12-27T20:30"))
+    changes = date_changes(Match(A["DXB"], a, b, 0, 0, 0, 0, 120), A["DEL"].__class__(
+        "ISB", "Islamabad Intl", "Islamabad", "PK", 33.5, 72.8, "Asia/Karachi", 2.5), date(2026, 12, 28), regular)
+    assert changes == [
+        "Leave Islamabad on Dec 27 instead of Dec 28 (1 day earlier)",
+        "Arrive in Islamabad on Dec 16, 1 day later than the regular ticket",
+    ]
+
+
+def test_one_way_searches_do_not_run_round_trip_logic():
+    from app.providers.flights import MockFlightProvider
+    from app.waypoints import MockRouteGraph
+    eng = SplicerEngine(Settings(), InMemoryWaypointRepository(Settings(), graph=MockRouteGraph()), MockFlightProvider(),
+                        MockOnTimeProvider(), MockInsuranceProvider())
+    res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
+    assert res.trip is None and res.round_trip_splits == []

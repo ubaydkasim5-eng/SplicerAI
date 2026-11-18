@@ -15,7 +15,7 @@ class SearchRequest(BaseModel):
     return_date: Optional[date] = None
     # Kept for older clients; stop_nights is the real control.
     stopover_mode: bool = False
-    # Stop lengths to search: 0 = same day, 1 = next day, 2, 3. None = all of them (recommended).
+    # Stop lengths to search: 0 = same day, 1 = next day. None = both (recommended).
     stop_nights: Optional[List[int]] = None
     passengers: int = Field(1, ge=1, le=9)
     # ISO-2 passport country; enables the visa screen at the split point.
@@ -31,11 +31,11 @@ class SearchRequest(BaseModel):
         try:
             out = sorted({int(x) for x in v})
         except (TypeError, ValueError):
-            raise ValueError("stop_nights must be numbers 0-3, e.g. [0, 1]")
+            raise ValueError("stop_nights must be 0 (same day) and/or 1 (next day), e.g. [0, 1]")
         if not out:
             return None
-        if out[0] < 0 or out[-1] > 3:
-            raise ValueError("stop_nights must be between 0 (same day) and 3")
+        if out[0] < 0 or out[-1] > 1:
+            raise ValueError("stop_nights must be 0 (same day) or 1 (next day)")
         return out
 
     @field_validator("nationality", mode="before")
@@ -97,6 +97,7 @@ class FlightOffer(BaseModel):
     currency: str = "USD"
     source: str = "mock"
     checked_bags: Optional[int] = None   # included checked bags per passenger, when the source says
+    via: List[str] = []                  # airports where this ticket connects, in order (empty = nonstop or unknown)
 
     @computed_field
     @property
@@ -128,7 +129,7 @@ class WaypointOut(BaseModel):
     cross_track_km: float
     detour_ratio: float
     traffic_score: float
-    selected_by: str = "corridor"            # fare_memory | route_map | corridor | exploration
+    selected_by: str = "corridor"            # fare_memory | route_map | corridor | hub | exploration
     estimated_total_usd: Optional[float] = None   # Pass 1 estimate from fare memory, per passenger
     priced: bool = True                      # False when Pass 2 pruned it before pricing leg 2
 
@@ -159,7 +160,7 @@ class SpliceMode(str, Enum):
 class Itinerary(BaseModel):
     id: str
     mode: SpliceMode
-    stop_nights: int = 0                     # 0 same day, 1 next day, 2, 3
+    stop_nights: int = 0                     # 0 same day, 1 next day
     stop_label: str = "Same day"
     waypoint: AirportOut
     legs: List[FlightOffer]
@@ -210,6 +211,30 @@ class TripFare(BaseModel):
         return self.price_cents / 100
 
 
+class RoundTripSplice(BaseModel):
+    """Two regular round trips: home <-> hub, then hub <-> destination inside it."""
+    id: str
+    hub: AirportOut
+    to_hub: TripFare                         # ticket A
+    hub_to_destination: TripFare             # ticket B
+    total: float
+    currency: str
+    baseline: float                          # cheapest regular whole trip
+    baseline_kind: str                       # round_trip | one_ways
+    savings: float
+    savings_pct: float
+    outbound_layover_minutes: int
+    outbound_stop_label: str
+    return_layover_minutes: int
+    return_stop_label: str
+    mct_minutes: int
+    risk: RiskAssessment
+    date_changes: List[str] = []             # empty = exactly the dates asked for
+    to_hub_links: List["BookingLink"] = []
+    hub_to_destination_links: List["BookingLink"] = []
+    notices: List[str] = []
+
+
 class TripSummary(BaseModel):
     """Return searches: is splitting cheaper than simply buying the trip?"""
     currency: str
@@ -224,7 +249,8 @@ class TripSummary(BaseModel):
     fees: float = 0.0                        # Splicer fees the best combination would pay
     best_split_total: Optional[float] = None # cheapest whole trip using a split, even if it loses
     fee_per_split: float = 0.0
-    verdict: str                             # split | round_trip | one_ways | no_fares
+    best_round_trip_split: Optional[float] = None   # cheapest round-trip split total, if any beat the baseline
+    verdict: str                             # split | round_trip_split | round_trip | one_ways | no_fares
     message: str
     hidden_not_cheaper: int = 0              # splits dropped: cheaper one way, not for the trip
     links: List["BookingLink"] = []
@@ -269,6 +295,7 @@ class SearchResponse(BaseModel):
     outbound: DirectionResult
     inbound: Optional[DirectionResult] = None
     trip: Optional[TripSummary] = None
+    round_trip_splits: List[RoundTripSplice] = []
     meta: SearchMeta
 
 
@@ -350,6 +377,7 @@ class UnlockResult(BaseModel):
 
 # Forward references (BookingLink is declared after the search models).
 Itinerary.model_rebuild()
+RoundTripSplice.model_rebuild()
 TripSummary.model_rebuild()
 DirectionResult.model_rebuild()
 SearchResponse.model_rebuild()

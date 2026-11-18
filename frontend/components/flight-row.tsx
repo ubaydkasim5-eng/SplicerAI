@@ -27,7 +27,9 @@ export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label
         <div className="min-w-0 text-center">
           <div className="text-[11px] font-medium text-muted-foreground">
             {duration(flight.duration_minutes)}
-            {flight.stops > 0 ? ` · ${flight.stops} stop` : " · nonstop"}
+            {flight.stops > 0
+              ? ` · ${flight.stops} stop${flight.stops > 1 ? "s" : ""}${flight.via?.length ? ` via ${flight.via.join(", ")}` : ""}`
+              : " · nonstop"}
           </div>
           <div className="flex items-center gap-1.5 text-muted-foreground">
             <span className="h-1.5 w-1.5 rounded-full border border-current" />

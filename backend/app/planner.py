@@ -20,13 +20,13 @@ from typing import Dict, List, Optional
 
 from .config import Settings
 from .data.airports import Airport
-from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint
+from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint, rank_hubs
 
 
 @dataclass(frozen=True)
 class Candidate:
     waypoint: Waypoint
-    selected_by: str                     # fare_memory | route_map | corridor | exploration
+    selected_by: str                     # fare_memory | route_map | corridor | hub | exploration
     est_usd_cents_pp: Optional[int] = None
 
 
@@ -88,11 +88,24 @@ class Pass1Planner:
             (c for h, c in pool.items() if h not in chosen and h not in too_expensive),
             key=lambda c: (c.selected_by != "route_map", -c.waypoint.traffic_score, c.waypoint.airport.iata),
         )
-        for c in ranked:
-            if len(chosen) >= slots:
-                break
+
+        def take(c: Candidate, limit: int) -> None:
+            if len(chosen) >= limit or c.waypoint.airport.iata in chosen:
+                return
             h = c.waypoint.airport.iata
             never_priced = h not in out_mem and h not in in_mem
-            label = "exploration" if never_priced and (out_mem or in_mem) else c.selected_by
+            label = "exploration" if c.selected_by != "hub" and never_priced and (out_mem or in_mem) else c.selected_by
             chosen[h] = Candidate(c.waypoint, label, None)
+
+        # 4. Major hubs get their own slots, filled after the route-line picks so they
+        #    add the off-line hubs (Istanbul, Doha...) rather than repeat Chicago.
+        hub_slots = min(s.hub_slots, int(slots * 0.4))
+        for c in ranked:
+            take(c, slots - hub_slots)
+        hubs = [Candidate(w, "hub") for w in rank_hubs(origin, dest, self.repo.all_airports(), s)
+                if w.airport.iata not in too_expensive]
+        for c in hubs:
+            take(c, slots)
+        for c in ranked:             # hubs ran out: give the slots back to the route line
+            take(c, slots)
         return list(chosen.values())

@@ -372,6 +372,7 @@ class DuffelFlightProvider(FlightProvider):
                 currency=raw["total_currency"],
                 source=self.name,
                 checked_bags=checked,
+                via=[s["destination"]["iata_code"] for s in segs[:-1]],
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None
@@ -511,6 +512,7 @@ class IgnavFlightProvider(FlightProvider):
                 currency=price.get("currency", "USD"),
                 source=self.name,
                 checked_bags=bags.get("checked"),
+                via=[s["arrival_airport"] for s in segs[:-1] if s.get("arrival_airport")],
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None

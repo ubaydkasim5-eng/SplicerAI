@@ -67,6 +67,12 @@ class Settings:
     # Pass 1: shortlist built for free from fare memory, route map and geometry
     pass2_hubs: int = 10                    # finalists priced live (strategy: 15-25 with real data)
     exploration_hubs: int = 3               # of those, slots kept for airports with no price history
+    hub_slots: int = 8                      # slots for major hubs off the great circle (at most 40% of the list)
+    hub_min_pax_m: float = 30.0             # "major hub": measured traffic of at least this (million pax / year)
+    hub_detour_decay: float = 0.40          # long-haul connections tolerate detours: much gentler than detour_decay
+    rt_split_hubs: int = 3                  # return searches: gateway hubs tried for round-trip splits
+    rt_split_fares: int = 5                 # cheapest home <-> hub round trips matched per hub
+    rt_split_results: int = 10              # round-trip splits shown (at most 3 per hub)
     prior_pool: int = 60                    # geometric candidates considered before trimming
     prior_traffic_weight: str = "linear"    # linear | log  (log stops big hubs crowding out small airports)
     max_candidate_detour: float = 2.0       # memory / route-map candidates may sit outside the corridor
@@ -85,7 +91,7 @@ class Settings:
     same_day_max_layover: int = 12 * 60     # an overnight wait in the airport still counts as same day
     day_stop_max_layover: int = 20 * 60     # land early, leave late the same day: a day in the city
     stopover_min_layover: int = 12 * 60     # a "next day" stop must give a real night, not a 2 am hop
-    max_stop_nights: int = 3
+    max_stop_nights: int = 1               # same day or next day; longer stops rarely pay for the hotel
 
     # Module E
     max_itineraries_per_waypoint: int = 3
@@ -121,11 +127,13 @@ def get_settings() -> Settings:
         fx_live=os.environ.get("SPLICER_FX_LIVE", "1") != "0",
         pass2_hubs=_int("SPLICER_PASS2_HUBS", 20),
         exploration_hubs=_int("SPLICER_EXPLORATION_HUBS", 4),
+        hub_slots=_int("SPLICER_HUB_SLOTS", 8),
+        rt_split_hubs=_int("SPLICER_RT_SPLIT_HUBS", 3),
         leg_max_connections=_int("SPLICER_LEG_MAX_CONNECTIONS", 1),
         baseline_max_connections=_int("SPLICER_BASELINE_MAX_CONNECTIONS", 2),
         prior_traffic_weight=os.environ.get("SPLICER_PRIOR_TRAFFIC_WEIGHT", "log"),
         max_requests_per_direction=_int("SPLICER_MAX_REQUESTS_PER_DIRECTION", 80),
-        service_fee_usd=_float("SPLICER_SERVICE_FEE_USD", 49.0),
+        service_fee_usd=_float("SPLICER_SERVICE_FEE_USD", 0.0),
         min_savings_after_fee_usd=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_USD", 0.0),
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),

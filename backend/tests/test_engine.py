@@ -1,3 +1,4 @@
+from dataclasses import replace
 import asyncio
 from datetime import date, datetime, timedelta, timezone
 
@@ -153,12 +154,15 @@ def test_matching_rules():
         at("next_day", 20 * 60),                         # Jan 2 10:00
         at("two_days", 44 * 60),                         # Jan 3 10:00
         at("three_days", 68 * 60),                       # Jan 4 10:00
-        at("four_days", 92 * 60),                        # Jan 5: beyond max_stop_nights
+        at("four_days", 92 * 60),                        # Jan 5: beyond any stop length
         at("eur", 300, cur="EUR"),
     ]
     got = {c.leg2.id: c for c in match_connections(leg1, leg2, 120, S)}
-    assert list(got) == ["same_lo", "same_late", "overnight_wait", "short_night", "next_day", "two_days", "three_days"]
-    assert [got[k].stop_nights for k in got] == [0, 0, 0, 1, 1, 2, 3]
+    # Same day and next day only: 2- and 3-day stops are not offered.
+    assert list(got) == ["same_lo", "same_late", "overnight_wait", "short_night", "next_day"]
+    assert [got[k].stop_nights for k in got] == [0, 0, 0, 1, 1]
+    longer = {c.leg2.id for c in match_connections(leg1, leg2, 120, replace(S, max_stop_nights=3))}
+    assert {"two_days", "three_days"} <= longer and "four_days" not in longer      # still configurable
     assert got["same_lo"].mode == SpliceMode.express and got["same_lo"].buffer_minutes == 120
     assert got["next_day"].mode == SpliceMode.stopover
     only_next = match_connections(leg1, leg2, 120, S, allowed_nights=[1])
