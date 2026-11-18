@@ -1,13 +1,33 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRight } from "lucide-react";
 import { DirectCard, ItineraryCard } from "@/components/itinerary-card";
 import { RouteArc } from "@/components/route-arc";
+import { carriersOf } from "@/components/airline-logo";
+import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { cn, localTime, money } from "@/lib/utils";
-import type { Airport, DirectionResult } from "@/lib/types";
+import type { Airport, Carrier, DirectionResult, Itinerary } from "@/lib/types";
 
 const PAGE = 5;
+
+function itineraryFacets(it: Itinerary): Facets {
+  const airlines: Carrier[] = [];
+  for (const leg of it.legs) {
+    for (const c of carriersOf(leg)) if (!airlines.some((a) => a.code === c.code)) airlines.push(c);
+  }
+  return {
+    price: it.spliced_price,
+    currency: it.currency,
+    minutes: it.total_duration_minutes,
+    safety: it.risk.score,
+    departs: it.legs[0].departs_local,
+    arrives: it.legs[it.legs.length - 1].arrives_local,
+    airlines,
+    stop: { code: it.waypoint.iata, label: it.waypoint.city },
+    simulated: it.legs.some((l) => l.source === "mock"),
+  };
+}
 
 export function DirectionResults({
   title,
@@ -31,8 +51,12 @@ export function DirectionResults({
   // null = every stop length, cheapest first (default)
   const [nights, setNights] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
-  const all = nights === null ? result.itineraries : result.itineraries.filter((i) => i.stop_nights === nights);
-  const shown = all.slice(0, limit);
+  const all = useMemo(
+    () => (nights === null ? result.itineraries : result.itineraries.filter((i) => i.stop_nights === nights)),
+    [result.itineraries, nights],
+  );
+  const sf = useSortFilter(all, itineraryFacets);
+  const shown = sf.shown.slice(0, limit);
   const best = result.itineraries[0];
 
   // Distinct split points, best first, for the route sketch.
@@ -171,7 +195,16 @@ export function DirectionResults({
         </p>
       )}
 
-      <div className="space-y-4" key={String(nights)}>
+      <ResultsToolbar
+        state={sf}
+        times={[
+          { field: "departs", title: `Leaves ${origin.city}` },
+          { field: "arrives", title: `Arrives in ${destination.city}` },
+        ]}
+        stopTitle="Split city"
+      />
+
+      <div className="space-y-4" key={`${nights}-${sf.sort}`}>
         {shown.map((it, i) => (
           <ItineraryCard
             key={it.id}
@@ -186,13 +219,13 @@ export function DirectionResults({
         ))}
       </div>
 
-      {all.length > limit && (
+      {sf.shown.length > limit && (
         <button
           type="button"
           onClick={() => setLimit((n) => n + PAGE)}
           className="w-full rounded-2xl border bg-card py-3 text-sm font-semibold transition-colors hover:bg-ink hover:text-lime"
         >
-          Show {Math.min(PAGE, all.length - limit)} more · {all.length - limit} left
+          Show {Math.min(PAGE, sf.shown.length - limit)} more · {sf.shown.length - limit} left
         </button>
       )}
     </section>

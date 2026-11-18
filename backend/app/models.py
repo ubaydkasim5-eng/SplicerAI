@@ -79,6 +79,12 @@ class AirportOut(BaseModel):
     lon: float
 
 
+class Carrier(BaseModel):
+    """An airline that sells or flies part of a ticket."""
+    code: str
+    name: str
+
+
 class FlightOffer(BaseModel):
     """One bookable single-ticket offer for one direction of travel."""
     id: str
@@ -98,6 +104,7 @@ class FlightOffer(BaseModel):
     source: str = "mock"
     checked_bags: Optional[int] = None   # included checked bags per passenger, when the source says
     via: List[str] = []                  # airports where this ticket connects, in order (empty = nonstop or unknown)
+    carriers: List[Carrier] = []         # every marketing airline on the ticket, in flight order
 
     @computed_field
     @property

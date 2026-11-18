@@ -4,7 +4,7 @@ import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
 import { TripVerdict } from "@/components/trip-verdict";
 import { RiskNotice } from "@/components/risk-consent";
-import { RoundTripSplitCard } from "@/components/round-trip-split-card";
+import { RoundTripSplits } from "@/components/round-trip-split-card";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
@@ -162,9 +162,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                     usually are. Some options shift your dates by a day; every change is listed on the card.
                   </p>
                 </div>
-                {outcome.data.round_trip_splits.map((sp, i) => (
-                  <RoundTripSplitCard key={sp.id} split={sp} best={i === 0} passengers={query.passengers} />
-                ))}
+                <RoundTripSplits splits={outcome.data.round_trip_splits} passengers={query.passengers} />
               </section>
             )}
             <DirectionResults

@@ -3,10 +3,63 @@
 import { useState } from "react";
 import { CalendarClock, ChevronDown, Clock, ExternalLink, Luggage, Repeat2 } from "lucide-react";
 import { FlightRow } from "@/components/flight-row";
+import { carriersOf } from "@/components/airline-logo";
+import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { RiskBadge } from "@/components/risk-badge";
 import { RiskConsent } from "@/components/risk-consent";
 import { cn, duration, money, stay } from "@/lib/utils";
-import type { BookingLink, RoundTripSplice } from "@/lib/types";
+import type { BookingLink, Carrier, RoundTripSplice } from "@/lib/types";
+
+const minutes = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 60000);
+
+function splitFacets(s: RoundTripSplice): Facets {
+  const a = s.to_hub;
+  const b = s.hub_to_destination;
+  const flights = [a.outbound, b.outbound, b.inbound, a.inbound];
+  const airlines: Carrier[] = [];
+  for (const f of flights) {
+    for (const c of carriersOf(f)) if (!airlines.some((x) => x.code === c.code)) airlines.push(c);
+  }
+  return {
+    price: s.total,
+    currency: s.currency,
+    // Door to door both ways, including the connections at the hub.
+    minutes: minutes(a.outbound.departs_at, b.outbound.arrives_at) + minutes(b.inbound.departs_at, a.inbound.arrives_at),
+    safety: s.risk.score,
+    departs: a.outbound.departs_local,
+    arrives: b.outbound.arrives_local,
+    heads_home: b.inbound.departs_local,
+    airlines,
+    stop: { code: s.hub.iata, label: s.hub.city },
+    simulated: flights.some((f) => f.source === "mock"),
+  };
+}
+
+/** The round-trip split list, with sorting and filters. */
+export function RoundTripSplits({ splits, passengers }: { splits: RoundTripSplice[]; passengers: number }) {
+  const sf = useSortFilter(splits, splitFacets);
+  const first = splits[0];
+  const home = first?.to_hub.outbound.origin ?? "";
+  const dest = first?.hub_to_destination.outbound.destination ?? "";
+  return (
+    <div className="space-y-4">
+      <ResultsToolbar
+        state={sf}
+        times={[
+          { field: "departs", title: `Leaves ${home}` },
+          { field: "arrives", title: `Arrives in ${dest}` },
+          { field: "heads_home", title: `Heads home from ${dest}` },
+        ]}
+        stopTitle="Hub"
+      />
+      <div className="space-y-4" key={sf.sort}>
+        {sf.shown.map((sp) => (
+          <RoundTripSplitCard key={sp.id} split={sp} best={sp.id === first?.id} passengers={passengers} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function Links({ title, links }: { title: string; links: BookingLink[] }) {
   return (

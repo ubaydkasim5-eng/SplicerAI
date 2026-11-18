@@ -29,6 +29,13 @@ export interface FlightOffer {
   checked_bags?: number | null;
   /** Airports where this ticket connects, in order. */
   via?: string[];
+  /** Every airline on the ticket, in flight order. */
+  carriers?: Carrier[];
+}
+
+export interface Carrier {
+  code: string;
+  name: string;
 }
 
 export type VisaStatus = "ok" | "action" | "blocked" | "unknown";

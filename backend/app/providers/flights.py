@@ -15,7 +15,7 @@ import httpx
 
 from .. import geo
 from ..data.airports import AIRPORTS, Airport
-from ..models import FlightOffer, Passenger, TripFare
+from ..models import Carrier, FlightOffer, Passenger, TripFare
 
 
 # Paid live searches made inside the current search (engine sets a fresh list per direction).
@@ -143,6 +143,18 @@ def _unit(*parts) -> float:
     return _hash(*parts) / 2 ** 64
 
 
+def _carriers(pairs) -> List[Carrier]:
+    """Distinct airlines in flight order; a later name fills in a missing one."""
+    out: dict = {}
+    for code, name in pairs:
+        if not code:
+            continue
+        code = str(code).upper()
+        if code not in out or (out[code] == code and name):
+            out[code] = name or out.get(code) or code
+    return [Carrier(code=c, name=n) for c, n in out.items()]
+
+
 def _local(dt_utc: datetime, tz: str) -> str:
     return dt_utc.astimezone(ZoneInfo(tz)).replace(tzinfo=None).isoformat(timespec="minutes")
 
@@ -255,6 +267,7 @@ class MockFlightProvider(FlightProvider):
             destination=b.iata,
             carrier_code=code,
             carrier_name=cname,
+            carriers=[Carrier(code=code, name=cname)],
             flight_number=f"{code}{number}",
             departs_at=dep,
             arrives_at=arr,
@@ -373,6 +386,8 @@ class DuffelFlightProvider(FlightProvider):
                 source=self.name,
                 checked_bags=checked,
                 via=[s["destination"]["iata_code"] for s in segs[:-1]],
+                carriers=_carriers((s["marketing_carrier"]["iata_code"], s["marketing_carrier"].get("name"))
+                                   for s in segs),
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None
@@ -513,6 +528,12 @@ class IgnavFlightProvider(FlightProvider):
                 source=self.name,
                 checked_bags=bags.get("checked"),
                 via=[s["arrival_airport"] for s in segs[:-1] if s.get("arrival_airport")],
+                carriers=_carriers([(code, (leg.get("carrier") or "").split(",")[0].strip() or None)] + [
+                    (s.get("marketing_carrier_code"),
+                     s.get("marketing_carrier_name")
+                     or (s.get("operating_carrier_name")
+                         if s.get("operating_carrier_code") == s.get("marketing_carrier_code") else None))
+                    for s in segs]),
             )
         except (KeyError, IndexError, ValueError, TypeError):
             return None

@@ -1,4 +1,5 @@
 import { Plane } from "lucide-react";
+import { AirlineLogos, carrierLabel } from "@/components/airline-logo";
 import { cn, duration, localTime } from "@/lib/utils";
 import type { FlightOffer } from "@/lib/types";
 
@@ -7,14 +8,20 @@ export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label
   const arr = localTime(flight.arrives_local);
   return (
     <div>
-      {label && (
-        <div className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
-          <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-[10px] text-lime">{label}</span>
-          <span className="truncate normal-case tracking-normal">
-            {flight.carrier_name} · {flight.flight_number}
-          </span>
+      <div className="mb-2 flex min-w-0 items-center gap-2.5">
+        <AirlineLogos flight={flight} />
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-sm font-semibold">{carrierLabel(flight)}</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            {label && (
+              <span className="rounded bg-ink px-1.5 py-px font-mono text-[10px] font-semibold uppercase tracking-wide text-lime">
+                {label}
+              </span>
+            )}
+            <span className="font-mono">{flight.flight_number}</span>
+          </div>
         </div>
-      )}
+      </div>
       <div className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:gap-4">
         <div>
           <div className={cn("font-mono text-xl font-semibold tabular-nums sm:text-2xl", muted && "text-foreground/80")}>
@@ -38,11 +45,6 @@ export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label
             <span className="h-px flex-1 bg-current opacity-40" />
             <span className="h-1.5 w-1.5 rounded-full bg-current" />
           </div>
-          {!label && (
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-              {flight.carrier_name} · {flight.flight_number}
-            </div>
-          )}
         </div>
         <div className="text-right">
           <div className={cn("font-mono text-xl font-semibold tabular-nums sm:text-2xl", muted && "text-foreground/80")}>
