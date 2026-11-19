@@ -1,43 +1,90 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { CalendarClock, ChevronDown, Clock, ExternalLink, Luggage, Repeat2 } from "lucide-react";
 import { FlightRow } from "@/components/flight-row";
-import { carriersOf } from "@/lib/carriers";
+import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
+import { RiskTag, regularJourney } from "@/components/results";
+import { BookButtons } from "@/components/regular-ticket";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { RiskBadge } from "@/components/risk-badge";
 import { RiskConsent } from "@/components/risk-consent";
 import { cn, duration, money, stay } from "@/lib/utils";
-import type { BookingLink, Carrier, RoundTripSplice } from "@/lib/types";
+import type { BookingLink, RoundTripSplice, TripFare } from "@/lib/types";
 
 const minutes = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 60000);
 
-function splitFacets(s: RoundTripSplice): Facets {
-  const a = s.to_hub;
-  const b = s.hub_to_destination;
-  const flights = [a.outbound, b.outbound, b.inbound, a.inbound];
-  const airlines: Carrier[] = [];
-  for (const f of flights) {
-    for (const c of carriersOf(f)) if (!airlines.some((x) => x.code === c.code)) airlines.push(c);
-  }
+type RtRow = { kind: "split"; id: string; s: RoundTripSplice } | { kind: "regular"; id: string; fare: TripFare };
+
+function journeys(r: RtRow): Journey[] {
+  if (r.kind === "regular") return [regularJourney(r.fare.outbound), regularJourney(r.fare.inbound)];
+  const a = r.s.to_hub;
+  const b = r.s.hub_to_destination;
+  const hub = r.s.hub.city;
+  return [
+    {
+      departs: a.outbound.departs_local,
+      arrives: b.outbound.arrives_local,
+      from: a.outbound.origin,
+      to: b.outbound.destination,
+      minutes: minutes(a.outbound.departs_at, b.outbound.arrives_at),
+      how: `via ${hub}, ${r.s.outbound_layover_minutes >= 24 * 60 ? stay(r.s.outbound_layover_minutes) : duration(r.s.outbound_layover_minutes)} change`,
+    },
+    {
+      departs: b.inbound.departs_local,
+      arrives: a.inbound.arrives_local,
+      from: b.inbound.origin,
+      to: a.inbound.destination,
+      minutes: minutes(b.inbound.departs_at, a.inbound.arrives_at),
+      how: `via ${hub}, ${r.s.return_layover_minutes >= 24 * 60 ? stay(r.s.return_layover_minutes) : duration(r.s.return_layover_minutes)} change`,
+    },
+  ];
+}
+
+function flightsOf(r: RtRow) {
+  return r.kind === "regular"
+    ? [r.fare.outbound, r.fare.inbound]
+    : [r.s.to_hub.outbound, r.s.hub_to_destination.outbound, r.s.hub_to_destination.inbound, r.s.to_hub.inbound];
+}
+
+function rtFacets(r: RtRow): Facets {
+  const j = journeys(r);
+  const flights = flightsOf(r);
   return {
-    price: s.total,
-    currency: s.currency,
-    // Door to door both ways, including the connections at the hub.
-    minutes: minutes(a.outbound.departs_at, b.outbound.arrives_at) + minutes(b.inbound.departs_at, a.inbound.arrives_at),
-    safety: s.risk.score,
-    departs: a.outbound.departs_local,
-    arrives: b.outbound.arrives_local,
-    heads_home: b.inbound.departs_local,
-    airlines,
-    stop: { code: s.hub.iata, label: s.hub.city },
+    price: r.kind === "regular" ? r.fare.price : r.s.total,
+    currency: r.kind === "regular" ? r.fare.currency : r.s.currency,
+    // Door to door both ways, including any change of tickets.
+    minutes: j[0].minutes + j[1].minutes,
+    safety: r.kind === "regular" ? 100 : r.s.risk.score,
+    departs: j[0].departs,
+    arrives: j[0].arrives,
+    heads_home: j[1].departs,
+    airlines: airlinesOf(flights),
+    stop: r.kind === "regular" ? { code: "-", label: "No split" } : { code: r.s.hub.iata, label: r.s.hub.city },
+    kind: r.kind === "regular" ? "Regular round trip" : "Round-trip split",
     simulated: flights.some((f) => f.source === "mock"),
   };
 }
 
-/** The round-trip split list, with sorting and filters. */
-export function RoundTripSplits({ splits, passengers }: { splits: RoundTripSplice[]; passengers: number }) {
-  const sf = useSortFilter(splits, splitFacets);
+/** Round-trip splits and the regular round trip in one list, with sorting and filters. */
+export function RoundTripSplits({
+  splits,
+  passengers,
+  regular,
+  regularLinks = [],
+}: {
+  splits: RoundTripSplice[];
+  passengers: number;
+  /** The regular round-trip ticket, listed alongside so Cheapest and Fastest compare everything. */
+  regular?: TripFare | null;
+  regularLinks?: BookingLink[];
+}) {
+  const rows = useMemo<RtRow[]>(() => {
+    const out: RtRow[] = splits.map((s) => ({ kind: "split", id: s.id, s }));
+    if (regular) out.push({ kind: "regular", id: `reg-${regular.id}`, fare: regular });
+    return out;
+  }, [splits, regular]);
+  const sf = useSortFilter(rows, rtFacets);
   const first = splits[0];
   const home = first?.to_hub.outbound.origin ?? "";
   const dest = first?.hub_to_destination.outbound.destination ?? "";
@@ -52,10 +99,56 @@ export function RoundTripSplits({ splits, passengers }: { splits: RoundTripSplic
         ]}
         stopTitle="Hub"
       />
-      <div className="space-y-4" key={sf.sort}>
-        {sf.shown.map((sp) => (
-          <RoundTripSplitCard key={sp.id} split={sp} best={sp.id === first?.id} passengers={passengers} />
-        ))}
+      <div className="space-y-2.5" key={sf.sort}>
+        {sf.shown.map((r) =>
+          r.kind === "split" ? (
+            <OptionRow
+              key={r.id}
+              airlines={airlinesOf(flightsOf(r))}
+              journeys={journeys(r)}
+              price={r.s.total}
+              currency={r.s.currency}
+              simulated={flightsOf(r).some((f) => f.source === "mock")}
+              highlight={r.s.id === first?.id}
+              priceNote={<span className="font-semibold text-risk-low">Save {money(r.s.savings, r.s.currency)}</span>}
+              tags={
+                <>
+                  {r.s.id === first?.id && <Tag tone="info">Biggest saving</Tag>}
+                  <RiskTag risk={r.s.risk} />
+                  {r.s.date_changes.length > 0 && (
+                    <Tag tone="warn">
+                      {r.s.date_changes.length} date change{r.s.date_changes.length > 1 ? "s" : ""}
+                    </Tag>
+                  )}
+                </>
+              }
+            >
+              <RoundTripSplitCard split={r.s} passengers={passengers} />
+            </OptionRow>
+          ) : (
+            <OptionRow
+              key={r.id}
+              airlines={airlinesOf(flightsOf(r))}
+              journeys={journeys(r)}
+              price={r.fare.price}
+              currency={r.fare.currency}
+              simulated={flightsOf(r).some((f) => f.source === "mock")}
+              priceNote={<span className="text-muted-foreground">Regular ticket</span>}
+              tags={
+                <>
+                  <Tag>Price to beat</Tag>
+                  <Tag tone="good">No self-transfer</Tag>
+                </>
+              }
+            >
+              <div className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5">
+                <FlightRow flight={r.fare.outbound} label="Out" />
+                <FlightRow flight={r.fare.inbound} label="Back" />
+                <BookButtons links={regularLinks} />
+              </div>
+            </OptionRow>
+          ),
+        )}
       </div>
     </div>
   );

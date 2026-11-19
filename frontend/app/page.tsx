@@ -142,7 +142,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
         )}
 
         {outcome?.ok && query && (
-          <div className="space-y-14">
+          <div className="space-y-10">
             {sandbox && (
               <p className="-mb-4 text-center text-xs text-muted-foreground">
                 These are simulated flights and prices. Live inventory needs a Duffel API token.
@@ -167,16 +167,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
             {outcome.data.round_trip_splits.length > 0 && (
               <section aria-labelledby="rt-splits" className="space-y-4">
                 <div>
-                  <h2 id="rt-splits" className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-                    Round-trip splits
+                  <h2 id="rt-splits" className="border-b pb-3 font-display text-2xl font-bold tracking-tight">
+                    Whole trip options
+                    <span className="mt-0.5 block font-sans text-sm font-normal tracking-normal text-muted-foreground">
+                      The regular round trip, and two round-trip tickets through a hub (often the biggest saving)
+                    </span>
                   </h2>
-                  <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                    Two regular round trips: one to a hub, and a second from the hub to your destination. Long-haul
-                    round trips are often far cheaper than one-way tickets, so this is where the biggest savings
-                    usually are. Some options shift your dates by a day; every change is listed on the card.
-                  </p>
                 </div>
-                <RoundTripSplits splits={outcome.data.round_trip_splits} passengers={query.passengers} />
+                <RoundTripSplits
+                  splits={outcome.data.round_trip_splits}
+                  passengers={query.passengers}
+                  regular={outcome.data.trip?.round_trip}
+                  regularLinks={outcome.data.trip?.links ?? []}
+                />
               </section>
             )}
             <DirectionResults

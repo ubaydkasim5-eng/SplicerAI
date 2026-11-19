@@ -1,22 +1,77 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight, XCircle } from "lucide-react";
-import { DirectCard, ItineraryCard } from "@/components/itinerary-card";
-import { RouteArc } from "@/components/route-arc";
-import { RegularTicketCard } from "@/components/regular-ticket";
-import { carriersOf } from "@/lib/carriers";
+import { ArrowRight, CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
+import { ItineraryCard } from "@/components/itinerary-card";
+import { FlightRow } from "@/components/flight-row";
+import { BookButtons, RegularTicketCard } from "@/components/regular-ticket";
+import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
-import { cn, localTime, money } from "@/lib/utils";
-import type { Airport, Carrier, DirectionResult, Itinerary } from "@/lib/types";
+import { cn, duration, localTime, money, stay } from "@/lib/utils";
+import type { BookingLink, DirectionResult, FlightOffer, Itinerary, RiskAssessment } from "@/lib/types";
 
-const PAGE = 5;
+const PAGE = 8;
 
-function itineraryFacets(it: Itinerary): Facets {
-  const airlines: Carrier[] = [];
-  for (const leg of it.legs) {
-    for (const c of carriersOf(leg)) if (!airlines.some((a) => a.code === c.code)) airlines.push(c);
+type Row =
+  | { kind: "split"; id: string; it: Itinerary }
+  | { kind: "regular"; id: string; flight: FlightOffer; tag: string };
+
+function stopsText(f: FlightOffer) {
+  if (f.stops === 0) return "Nonstop";
+  return `${f.stops} stop${f.stops > 1 ? "s" : ""}${f.via?.length ? ` · ${f.via.join(", ")}` : ""}`;
+}
+
+export function regularJourney(f: FlightOffer): Journey {
+  return {
+    departs: f.departs_local,
+    arrives: f.arrives_local,
+    from: f.origin,
+    to: f.destination,
+    minutes: f.duration_minutes,
+    how: `${stopsText(f)} · one ticket`,
+  };
+}
+
+function splitJourney(it: Itinerary): Journey {
+  const [a, b] = [it.legs[0], it.legs[it.legs.length - 1]];
+  const wait = it.stop_nights >= 1 ? `overnight, ${stay(it.layover_minutes)}` : `${duration(it.layover_minutes)} change`;
+  return {
+    departs: a.departs_local,
+    arrives: b.arrives_local,
+    from: a.origin,
+    to: b.destination,
+    minutes: it.total_duration_minutes,
+    how: `2 tickets, split in ${it.waypoint.city} (${wait})`,
+  };
+}
+
+const GRADE_TEXT = { A: "Very likely to work", B: "Likely to work", C: "Some risk", D: "Risky" } as const;
+
+export function RiskTag({ risk }: { risk: RiskAssessment }) {
+  const tone = risk.level === "low" ? "good" : risk.level === "medium" ? "warn" : "bad";
+  const text = risk.grade
+    ? `Grade ${risk.grade} · ${GRADE_TEXT[risk.grade]}`
+    : `${risk.level[0].toUpperCase()}${risk.level.slice(1)} risk`;
+  return <Tag tone={tone}>{text}</Tag>;
+}
+
+function facets(r: Row): Facets {
+  if (r.kind === "regular") {
+    const f = r.flight;
+    return {
+      price: f.price,
+      currency: f.currency,
+      minutes: f.duration_minutes,
+      safety: 100,
+      departs: f.departs_local,
+      arrives: f.arrives_local,
+      airlines: airlinesOf([f]),
+      stop: { code: "-", label: "No split" },
+      kind: "Regular ticket",
+      simulated: f.source === "mock",
+    };
   }
+  const it = r.it;
   return {
     price: it.spliced_price,
     currency: it.currency,
@@ -24,10 +79,27 @@ function itineraryFacets(it: Itinerary): Facets {
     safety: it.risk.score,
     departs: it.legs[0].departs_local,
     arrives: it.legs[it.legs.length - 1].arrives_local,
-    airlines,
+    airlines: airlinesOf(it.legs),
     stop: { code: it.waypoint.iata, label: it.waypoint.city },
+    kind: it.stop_nights >= 1 ? "Overnight split" : "Same-day split",
     simulated: it.legs.some((l) => l.source === "mock"),
   };
+}
+
+/** The plain ticket, opened: flights and where to buy it. */
+export function RegularDetails({ flight, links, note }: { flight: FlightOffer; links: BookingLink[]; note?: string }) {
+  return (
+    <div className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5">
+      <FlightRow flight={flight} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <BookButtons links={links} />
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <ShieldCheck className="h-4 w-4 text-risk-low" aria-hidden />
+          {note ?? "One ticket: if a flight is late, the airline rebooks you."}
+        </p>
+      </div>
+    </div>
+  );
 }
 
 export function DirectionResults({
@@ -50,39 +122,23 @@ export function DirectionResults({
   showRegular?: boolean;
 }) {
   const { origin, destination, baseline, waypoints_considered: waypoints } = result;
-  const priced = waypoints.filter((w) => w.priced).length;
-  const options = result.stop_options ?? [];
-  // null = every stop length, cheapest first (default)
-  const [nights, setNights] = useState<number | null>(null);
   const [limit, setLimit] = useState(PAGE);
-  const all = useMemo(
-    () => (nights === null ? result.itineraries : result.itineraries.filter((i) => i.stop_nights === nights)),
-    [result.itineraries, nights],
-  );
-  const sf = useSortFilter(all, itineraryFacets);
-  const shown = sf.shown.slice(0, limit);
   const best = result.itineraries[0];
-
-  // Distinct split points, best first, for the route sketch.
-  const stops: Airport[] = [];
-  for (const i of result.itineraries) {
-    if (!stops.some((s) => s.iata === i.waypoint.iata)) stops.push(i.waypoint);
-  }
-
-  function choose(n: number | null) {
-    setNights(n);
-    setLimit(PAGE);
-  }
-
-  const stats = [
-    [`${Math.round(result.distance_km).toLocaleString("en-US")} km`, "distance"],
-    [String(waypoints.length), "split points shortlisted"],
-    [String(priced), "priced"],
-    [result.combinations_evaluated.toLocaleString("en-US"), "pairings checked"],
-  ];
-
   const noSplit = !!baseline && result.itineraries.length === 0;
-  const checked = waypoints.filter((w) => w.priced).map((w) => `${w.airport.city} (${w.airport.iata})`);
+
+  const rows = useMemo<Row[]>(() => {
+    const out: Row[] = result.itineraries.map((it) => ({ kind: "split", id: it.id, it }));
+    if (baseline && out.length) {
+      out.push({ kind: "regular", id: `reg-${baseline.id}`, flight: baseline, tag: "Price to beat" });
+      for (const a of result.alternatives ?? []) out.push({ kind: "regular", id: `reg-${a.flight.id}`, flight: a.flight, tag: a.tag });
+    }
+    return out;
+  }, [result.itineraries, result.alternatives, baseline]);
+  const sf = useSortFilter(rows, facets);
+  const shown = sf.shown.slice(0, limit);
+
+  const priced = waypoints.filter((w) => w.priced);
+  const checked = priced.map((w) => `${w.airport.city} (${w.airport.iata})`);
   const when = localTime(`${result.date}T`).date;
 
   if (noSplit && roundTrip) {
@@ -90,9 +146,7 @@ export function DirectionResults({
     if (!showRegular) return null;
     return (
       <section className="space-y-3">
-        <h2 className="font-display text-2xl font-bold tracking-tight">
-          {title} · {origin.city} → {destination.city}
-        </h2>
+        <Header title={title} when={when} origin={origin.city} destination={destination.city} />
         <RegularTicketCard
           flight={baseline}
           links={result.baseline_links ?? []}
@@ -108,58 +162,29 @@ export function DirectionResults({
 
   return (
     <section className="space-y-4">
-      <div className="hero-bg rise overflow-hidden rounded-[1.75rem] text-white shadow-float">
-        <div className="grid gap-2 p-6 sm:p-8 lg:grid-cols-[1fr_1.1fr] lg:items-center">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand">
-              {title} · {localTime(`${result.date}T`).date}
-            </div>
-            <h2 className="mt-2 flex flex-wrap items-center gap-x-3 font-display text-3xl font-bold tracking-tight sm:text-4xl">
-              {origin.city} <ArrowRight className="h-6 w-6 text-white/50" aria-hidden /> {destination.city}
-            </h2>
-            {best ? (
-              <p className="mt-4 text-white/70">
-                Best split saves{" "}
-                <span className="font-display text-2xl font-bold text-brand">{money(best.net_savings, best.currency)}</span>{" "}
-                {best.trip ? "on the whole trip " : ""}
-                <span className="whitespace-nowrap">
-                  ({best.savings_pct}% under the {money(best.direct_price, best.currency)}{" "}
-                  {best.trip
-                    ? best.trip.baseline_kind === "round_trip"
-                      ? "round-trip fare"
-                      : "pair of one-way fares"
-                    : "regular fare"}
-                  )
-                </span>
-              </p>
-            ) : (
-              <p className={cn("mt-4", noSplit ? "flex items-center gap-2 font-semibold text-red-300" : "text-white/70")}>
-                {noSplit && <XCircle className="h-5 w-5 shrink-0" aria-hidden />}
-                {!baseline
-                  ? "No regular fare found for this date."
-                  : roundTrip
-                    ? "No split this way makes the whole trip cheaper."
-                    : "No splice found for this date. The regular ticket below is your best price."}
-              </p>
-            )}
-          </div>
-          <div>
-            <RouteArc origin={origin} destination={destination} stops={stops} className="w-full" />
-            <div className="-mt-1 flex justify-between px-[3%] font-mono text-sm font-semibold">
-              <span>{origin.iata}</span>
-              <span>{destination.iata}</span>
-            </div>
-          </div>
-        </div>
-        <dl className="grid grid-cols-2 border-t border-white/10 sm:grid-cols-4">
-          {stats.map(([value, label]) => (
-            <div key={label} className="border-white/10 px-6 py-3 sm:border-l sm:first:border-l-0 sm:px-8">
-              <dd className="font-mono text-lg font-semibold tabular-nums">{value}</dd>
-              <dt className="text-xs text-white/55">{label}</dt>
-            </div>
-          ))}
-        </dl>
-      </div>
+      <Header
+        title={title}
+        when={when}
+        origin={origin.city}
+        destination={destination.city}
+        summary={
+          best ? (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-risk-low">
+              <CheckCircle2 className="h-4 w-4" aria-hidden />
+              Best split saves {money(best.net_savings, best.currency)}
+              {best.trip ? " on the whole trip" : ` on the ${money(best.direct_price, best.currency)} regular fare`}
+            </span>
+          ) : !baseline ? (
+            <span className="text-muted-foreground">No regular fare found for this date.</span>
+          ) : roundTrip ? (
+            <span className="text-muted-foreground">No split this way makes the whole trip cheaper.</span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 font-semibold text-destructive">
+              <XCircle className="h-4 w-4" aria-hidden /> No splice found for this date
+            </span>
+          )
+        }
+      />
 
       {noSplit ? (
         <RegularTicketCard
@@ -173,50 +198,86 @@ export function DirectionResults({
           }
           checked={checked}
         />
-      ) : baseline ? (
-        <DirectCard flight={baseline} oneWayOnly={roundTrip} />
-      ) : (
-        <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
-          No single-ticket fare was found for this route and date, so there is no baseline to compare against.
+      ) : !baseline ? (
+        <p className="rounded-2xl border bg-card p-5 text-sm text-muted-foreground">
+          No single-ticket fare was found for this route and date, so there is nothing to compare against.
         </p>
+      ) : (
+        <>
+          <ResultsToolbar
+            state={sf}
+            times={[
+              { field: "departs", title: `Leaves ${origin.city}` },
+              { field: "arrives", title: `Arrives in ${destination.city}` },
+            ]}
+            stopTitle="Split city"
+          />
+
+          <div className="space-y-2.5" key={sf.sort}>
+            {shown.map((r) =>
+              r.kind === "split" ? (
+                <OptionRow
+                  key={r.id}
+                  airlines={airlinesOf(r.it.legs)}
+                  journeys={[splitJourney(r.it)]}
+                  price={r.it.spliced_price}
+                  currency={r.it.currency}
+                  simulated={r.it.legs.some((l) => l.source === "mock")}
+                  highlight={best?.id === r.it.id}
+                  priceNote={
+                    <span className="font-semibold text-risk-low">
+                      Save {money(r.it.net_savings, r.it.currency)}
+                      {r.it.trip ? " on trip" : ""}
+                    </span>
+                  }
+                  tags={
+                    <>
+                      {best?.id === r.it.id && <Tag tone="info">Biggest saving</Tag>}
+                      <RiskTag risk={r.it.risk} />
+                    </>
+                  }
+                >
+                  <ItineraryCard
+                    itinerary={r.it}
+                    passengers={passengers}
+                    sandbox={sandbox}
+                    searchId={searchId}
+                    otherLabel={title === "Outbound" ? "Return" : "Outbound"}
+                  />
+                </OptionRow>
+              ) : (
+                <OptionRow
+                  key={r.id}
+                  airlines={airlinesOf([r.flight])}
+                  journeys={[regularJourney(r.flight)]}
+                  price={r.flight.price}
+                  currency={r.flight.currency}
+                  simulated={r.flight.source === "mock"}
+                  priceNote={<span className="text-muted-foreground">Regular ticket</span>}
+                  tags={
+                    <>
+                      <Tag>{r.tag}</Tag>
+                      <Tag tone="good">No self-transfer</Tag>
+                    </>
+                  }
+                >
+                  <RegularDetails flight={r.flight} links={result.baseline_links ?? []} />
+                </OptionRow>
+              ),
+            )}
+          </div>
+
+          {sf.shown.length > limit && (
+            <button
+              type="button"
+              onClick={() => setLimit((n) => n + PAGE)}
+              className="w-full rounded-2xl border bg-card py-3 text-sm font-semibold transition-colors hover:bg-muted"
+            >
+              Show {Math.min(PAGE, sf.shown.length - limit)} more · {sf.shown.length - limit} left
+            </button>
+          )}
+        </>
       )}
-
-      {baseline && options.length > 0 && (
-        <div className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 pt-2" role="tablist" aria-label="Filter by stop length">
-          {[
-            { key: null as number | null, label: "All stops", count: result.itineraries.length, save: best?.net_savings, cur: best?.currency },
-            ...options.map((o) => ({ key: o.nights as number | null, label: o.label, count: o.count, save: o.best_savings, cur: o.currency })),
-          ].map((t) => {
-            const on = nights === t.key;
-            return (
-              <button
-                key={String(t.key)}
-                role="tab"
-                aria-selected={on}
-                onClick={() => choose(t.key)}
-                className={cn(
-                  "shrink-0 rounded-2xl border px-4 py-2.5 text-left transition-all",
-                  on ? "border-ink bg-ink text-white shadow-lift" : "bg-card hover:-translate-y-0.5 hover:shadow-lift",
-                )}
-              >
-                <span className="flex items-center gap-2 text-sm font-semibold">
-                  {t.label}
-                  <span className={cn("rounded-full px-1.5 font-mono text-[11px]", on ? "bg-white/15" : "bg-muted")}>
-                    {t.count}
-                  </span>
-                </span>
-                {t.save !== undefined && t.cur && (
-                  <span className={cn("block text-xs", on ? "text-brand" : "text-muted-foreground")}>
-                    save up to {money(t.save, t.cur)}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-
 
       {result.hidden_by_visa > 0 && (
         <p className="text-xs text-muted-foreground">
@@ -225,39 +286,44 @@ export function DirectionResults({
         </p>
       )}
 
-      <ResultsToolbar
-        state={sf}
-        times={[
-          { field: "departs", title: `Leaves ${origin.city}` },
-          { field: "arrives", title: `Arrives in ${destination.city}` },
-        ]}
-        stopTitle="Split city"
-      />
-
-      <div className="space-y-4" key={`${nights}-${sf.sort}`}>
-        {shown.map((it, i) => (
-          <ItineraryCard
-            key={it.id}
-            itinerary={it}
-            passengers={passengers}
-            sandbox={sandbox}
-            searchId={searchId}
-            best={best?.id === it.id}
-            otherLabel={title === "Outbound" ? "Return" : "Outbound"}
-            delay={Math.min(i, PAGE) * 60}
-          />
-        ))}
-      </div>
-
-      {sf.shown.length > limit && (
-        <button
-          type="button"
-          onClick={() => setLimit((n) => n + PAGE)}
-          className="w-full rounded-2xl border bg-card py-3 text-sm font-semibold transition-colors hover:bg-ink hover:text-brand"
-        >
-          Show {Math.min(PAGE, sf.shown.length - limit)} more · {sf.shown.length - limit} left
-        </button>
+      {waypoints.length > 0 && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-semibold hover:text-foreground">How we searched</summary>
+          <p className="mt-1.5">
+            {Math.round(result.distance_km).toLocaleString("en-US")} km trip. We shortlisted {waypoints.length} airports to
+            split at, priced {priced.length} of them ({checked.join(", ") || "none"}) and checked{" "}
+            {result.combinations_evaluated.toLocaleString("en-US")} ticket pairings.
+          </p>
+        </details>
       )}
     </section>
+  );
+}
+
+function Header({
+  title,
+  when,
+  origin,
+  destination,
+  summary,
+}: {
+  title: string;
+  when: string;
+  origin: string;
+  destination: string;
+  summary?: React.ReactNode;
+}) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b pb-3">
+      <div>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+          {title} · {when}
+        </p>
+        <h2 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight">
+          {origin} <ArrowRight className={cn("h-5 w-5 text-muted-foreground")} aria-hidden /> {destination}
+        </h2>
+      </div>
+      {summary && <p className="text-sm">{summary}</p>}
+    </header>
   );
 }

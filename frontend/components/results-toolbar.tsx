@@ -21,12 +21,22 @@ export interface Facets {
   heads_home?: string;
   airlines: Carrier[];
   stop: { code: string; label: string };
+  /** "Regular ticket", "Same-day split", "Overnight split"... for the Type filter. */
+  kind: string;
   simulated: boolean;
 }
 
-export type SortKey = "cheapest" | "fastest" | "safest" | "depart_early" | "depart_late" | "arrive_early";
+/** One number that balances price, time and risk, like the "Best" sort on flight sites:
+ *  each hour of travel counts as $20 and riskier connections cost a little extra. */
+export function bestValue(f: Facets): number {
+  const riskCost = f.safety < 50 ? 0.15 : f.safety < 75 ? 0.05 : 0;
+  return f.price * (1 + riskCost) + 20 * (f.minutes / 60);
+}
+
+export type SortKey = "best" | "cheapest" | "fastest" | "safest" | "depart_early" | "depart_late" | "arrive_early";
 
 const SORTS: { key: SortKey; label: string }[] = [
+  { key: "best", label: "Best overall" },
   { key: "cheapest", label: "Cheapest" },
   { key: "fastest", label: "Fastest" },
   { key: "safest", label: "Safest connection" },
@@ -48,12 +58,19 @@ function partOf(iso: string): string {
 }
 
 type TimeField = "departs" | "arrives" | "heads_home";
-type Selection = { departs: string[]; arrives: string[]; heads_home: string[]; airlines: string[]; stops: string[] };
-const NONE: Selection = { departs: [], arrives: [], heads_home: [], airlines: [], stops: [] };
+type Selection = {
+  departs: string[];
+  arrives: string[];
+  heads_home: string[];
+  airlines: string[];
+  stops: string[];
+  kinds: string[];
+};
+const NONE: Selection = { departs: [], arrives: [], heads_home: [], airlines: [], stops: [], kinds: [] };
 
 /** Sort and filter state for a list of results. Filters OR within a group and AND across groups. */
 export function useSortFilter<T>(items: T[], facets: (t: T) => Facets) {
-  const [sort, setSort] = useState<SortKey>("cheapest");
+  const [sort, setSort] = useState<SortKey>("best");
   const [sel, setSel] = useState<Selection>(NONE);
   const rows = useMemo(() => items.map((item) => ({ item, f: facets(item) })), [items, facets]);
 
@@ -64,9 +81,11 @@ export function useSortFilter<T>(items: T[], facets: (t: T) => Facets) {
       if (sel.heads_home.length && (!f.heads_home || !sel.heads_home.includes(partOf(f.heads_home)))) return false;
       if (sel.airlines.length && !f.airlines.some((a) => sel.airlines.includes(a.code))) return false;
       if (sel.stops.length && !sel.stops.includes(f.stop.code)) return false;
+      if (sel.kinds.length && !sel.kinds.includes(f.kind)) return false;
       return true;
     });
     const by: Record<SortKey, (a: Facets, b: Facets) => number> = {
+      best: (a, b) => bestValue(a) - bestValue(b),
       cheapest: (a, b) => a.price - b.price || a.minutes - b.minutes,
       fastest: (a, b) => a.minutes - b.minutes || a.price - b.price,
       safest: (a, b) => b.safety - a.safety || a.price - b.price,
@@ -135,14 +154,16 @@ export function ResultsToolbar({
   if (fs.length < 2) return null;
 
   const top = (pick: (a: Facets, b: Facets) => number) => [...fs].sort(pick)[0];
-  const cheap = top((a, b) => a.price - b.price);
-  const fast = top((a, b) => a.minutes - b.minutes);
-  const safe = top((a, b) => b.safety - a.safety);
-  const tabs: { key: SortKey; label: string; f: Facets; sub: string }[] = [
-    { key: "cheapest", label: "Cheapest", f: cheap, sub: duration(cheap.minutes) },
-    { key: "fastest", label: "Fastest", f: fast, sub: duration(fast.minutes) },
-    { key: "safest", label: "Safest", f: safe, sub: `risk ${safe.safety}/100` },
+  const best = top((a, b) => bestValue(a) - bestValue(b));
+  const cheap = top((a, b) => a.price - b.price || a.minutes - b.minutes);
+  const fast = top((a, b) => a.minutes - b.minutes || a.price - b.price);
+  const tabs: { key: SortKey; label: string; f: Facets }[] = [
+    { key: "best", label: "Best", f: best },
+    { key: "cheapest", label: "Cheapest", f: cheap },
+    { key: "fastest", label: "Fastest", f: fast },
   ];
+  const kinds = new Map<string, number>();
+  for (const f of fs) kinds.set(f.kind, (kinds.get(f.kind) ?? 0) + 1);
 
   const airlines = new Map<string, Carrier & { n: number; simulated: boolean }>();
   const stops = new Map<string, { label: string; n: number }>();
@@ -176,7 +197,9 @@ export function ResultsToolbar({
               <span className={cn("block font-mono text-base font-bold tabular-nums sm:text-lg", on && "text-brand")}>
                 {money(t.f.price, t.f.currency)}
               </span>
-              <span className={cn("block text-[11px]", on ? "text-white/60" : "text-muted-foreground")}>{t.sub}</span>
+              <span className={cn("block text-[11px]", on ? "text-white/60" : "text-muted-foreground")}>
+                {duration(t.f.minutes)} · {t.f.kind.toLowerCase()}
+              </span>
               {on && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-brand" />}
             </button>
           );
@@ -242,6 +265,16 @@ export function ResultsToolbar({
               </Group>
             );
           })}
+          {kinds.size > 1 && (
+            <Group title="Type">
+              {[...kinds.entries()].map(([k, n]) => (
+                <Chip key={k} on={sel.kinds.includes(k)} onClick={() => toggle("kinds", k)}>
+                  {k}
+                  <span className="font-mono text-[10px] opacity-60">{n}</span>
+                </Chip>
+              ))}
+            </Group>
+          )}
           <Group title="Airlines">
             {[...airlines.values()]
               .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name))
@@ -253,9 +286,9 @@ export function ResultsToolbar({
                 </Chip>
               ))}
           </Group>
-          {stops.size > 1 && (
+          {[...stops.keys()].filter((c) => c !== "-").length > 1 && (
             <Group title={stopTitle}>
-              {[...stops.entries()].map(([code, s]) => (
+              {[...stops.entries()].filter(([code]) => code !== "-").map(([code, s]) => (
                 <Chip key={code} on={sel.stops.includes(code)} onClick={() => toggle("stops", code)}>
                   {s.label}
                   <span className="font-mono text-[10px] opacity-60">{code}</span>

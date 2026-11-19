@@ -44,21 +44,23 @@ export function RiskConsent({
   );
 }
 
-/** The always-visible version, shown once above results. */
+/** The always-visible version, shown once above results: one line, details on demand. */
 export function RiskNotice() {
   return (
-    <div className="flex gap-3 rounded-2xl border border-risk-medium/30 bg-risk-medium/5 p-4 text-sm">
-      <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-risk-medium" aria-hidden />
-      <div className="space-y-1">
-        <p className="font-semibold">Separate tickets mean the risk is yours.</p>
-        <p className="text-muted-foreground">
-          Every split here is two or more tickets that you buy yourself. If a delay makes you miss a flight on another
-          ticket, no airline has to rebook or refund you, and missing a flight can cancel the rest of that ticket,
-          including your flight home. Splicer can&apos;t help with missed connections yet. Leave the full time shown
-          between flights, travel with carry-on where you can, and consider travel insurance that covers missed
-          connections.
-        </p>
-      </div>
-    </div>
+    <details className="group rounded-2xl border border-risk-medium/30 bg-risk-medium/5 px-4 py-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium">
+        <AlertTriangle className="h-4 w-4 shrink-0 text-risk-medium" aria-hidden />
+        <span>
+          Splits use separate tickets, so a missed connection is your risk.{" "}
+          <span className="text-muted-foreground underline underline-offset-2 group-open:hidden">What this means</span>
+        </span>
+      </summary>
+      <p className="mt-2 text-muted-foreground">
+        If a delay makes you miss a flight on another ticket, no airline has to rebook or refund you, and missing a
+        flight can cancel the rest of that ticket, including your flight home. Splicer can&apos;t help with missed
+        connections yet. Leave the full time shown between flights, travel with carry-on where you can, and consider
+        travel insurance that covers missed connections.
+      </p>
+    </details>
   );
 }
