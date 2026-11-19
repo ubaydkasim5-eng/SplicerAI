@@ -267,6 +267,42 @@ export interface UnlockResult {
   legs: { offer: FlightOffer; links: BookingLink[] }[];
   message: string;
   warnings: string[];
+  /** Private id for the trip check-in page, /trip/<id>. */
+  trip_id?: string | null;
+}
+
+export type TripStepName = "landed" | "passport_done" | "bags_done" | "at_departures" | "through_security";
+export type TripOutcome = "completed" | "missed_connection" | "ticket1_cancelled" | "ticket2_cancelled" | "other";
+
+export interface TripLeg {
+  id: string;
+  origin: string;
+  destination: string;
+  flight_number: string;
+  carrier_code: string;
+  carrier_name: string;
+  departs_at: string;
+  arrives_at: string;
+  departs_local: string;
+  arrives_local: string;
+}
+
+export interface TripView {
+  id: string;
+  origin: string;
+  hub: string;
+  destination: string;
+  legs: TripLeg[];
+  checked_bag: boolean;
+  grade: string | null;
+  transfer_minutes: number | null;
+  steps: { step: TripStepName; label: string; at: number | null }[];
+  credit: number;
+  credit_available: number;
+  credit_needs_steps: number;
+  outcome: TripOutcome | null;
+  outcome_source: string | null;
+  ask_outcome: boolean;
 }
 
 /** Two regular round trips: home ⇄ hub, and hub ⇄ destination inside it. */

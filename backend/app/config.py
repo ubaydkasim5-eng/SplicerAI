@@ -69,6 +69,7 @@ class Settings:
     # Pass 1: shortlist built for free from fare memory, route map and geometry
     pass2_hubs: int = 10                    # finalists priced live (strategy: 15-25 with real data)
     exploration_hubs: int = 3               # of those, slots kept for airports with no price history
+    winner_slots: int = 4                   # of those, slots for transfer cities that won on this route before
     hub_slots: int = 8                      # slots for major hubs off the great circle (at most 40% of the list)
     hub_min_pax_m: float = 30.0             # "major hub": measured traffic of at least this (million pax / year)
     hub_detour_decay: float = 0.40          # long-haul connections tolerate detours: much gentler than detour_decay
@@ -126,6 +127,8 @@ class Settings:
     # Risk engine
     weather_forecast: str = "none"              # none | nws | open-meteo
     open_meteo_api_key: Optional[str] = None
+    aerodatabox_api_key: Optional[str] = None   # flight status for the outcome checker
+    checkin_credit_usd: float = 5.0             # credit for recording 3+ transfer steps on a trip
 
 
 @lru_cache(maxsize=1)
@@ -163,6 +166,8 @@ def get_settings() -> Settings:
         min_savings_after_fee_usd_domestic=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_USD_DOMESTIC", 0.0),
         weather_forecast=os.environ.get("SPLICER_WEATHER_FORECAST", "none").lower(),
         open_meteo_api_key=os.environ.get("OPEN_METEO_API_KEY") or None,
+        aerodatabox_api_key=os.environ.get("AERODATABOX_API_KEY") or None,
+        checkin_credit_usd=_float("SPLICER_CHECKIN_CREDIT_USD", 5.0),
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),
         max_detour_ratio=_float("SPLICER_MAX_DETOUR_RATIO", 1.40),

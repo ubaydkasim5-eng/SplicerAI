@@ -412,6 +412,9 @@ class UnlockRequest(BaseModel):
     payment_method: str = Field(..., description="Tokenised payment method for the service fee")
     search_id: Optional[str] = None
     idempotency_key: Optional[str] = Field(None, max_length=120)
+    # Same as the search: used for the trip's transfer check-ins (citizen or visitor lane).
+    checked_bag: bool = False
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
 
 class BookingLink(BaseModel):
@@ -433,6 +436,40 @@ class UnlockResult(BaseModel):
     legs: List[UnlockedLeg] = []
     message: str
     warnings: List[str] = []
+    trip_id: Optional[str] = None            # private id for the trip check-in page (/trip/<id>)
+
+
+class TripStep(BaseModel):
+    step: str
+    label: str
+    at: Optional[float] = None               # unix seconds when the traveller tapped
+
+
+class TripView(BaseModel):
+    id: str
+    origin: str
+    hub: str
+    destination: str
+    legs: List[dict]
+    checked_bag: bool
+    grade: Optional[str] = None
+    transfer_minutes: Optional[int] = None
+    steps: List[TripStep]
+    credit: float = 0.0                      # earned, USD
+    credit_available: float = 0.0            # offered for checking in, USD
+    credit_needs_steps: int = 3
+    outcome: Optional[str] = None
+    outcome_source: Optional[str] = None
+    ask_outcome: bool = False
+
+
+class TripStepRequest(BaseModel):
+    step: str
+
+
+class TripOutcomeRequest(BaseModel):
+    outcome: str
+    detail: Optional[str] = Field(None, max_length=500)
 
 
 # Forward references (BookingLink is declared after the search models).

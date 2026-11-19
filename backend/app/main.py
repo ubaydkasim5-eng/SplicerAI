@@ -21,6 +21,9 @@ from .models import (
     CheckoutStatus,
     SearchRequest,
     SearchResponse,
+    TripOutcomeRequest,
+    TripStepRequest,
+    TripView,
     UnlockRequest,
     UnlockResult,
 )
@@ -36,6 +39,9 @@ from .providers.services import (
     StripePaymentGateway,
 )
 from .store import FareMemory, LocalStore, PredictionLog, RouteMap, Telemetry
+from .transfer import TransferData
+from .trips import ObservedTransfers, TripError, TripLog
+from .wins import SpliceWins
 from .weather import NoForecast, NWSForecast, OpenMeteoForecast
 from .unlock import UnlockService, UnlockValidationError
 from .visa import VisaChecker
@@ -80,6 +86,9 @@ def build_services(settings: Settings) -> dict:
     route_map = RouteMap(store)
     telemetry = Telemetry(store)
     predictions = PredictionLog(store)
+    trips = TripLog(store, credit_cents=int(round(settings.checkin_credit_usd * 100)))
+    observed = ObservedTransfers(store)
+    wins = SpliceWins(store)
     if live:
         flights.observer = fare_memory.record   # every live price becomes fare memory
 
@@ -107,7 +116,16 @@ def build_services(settings: Settings) -> dict:
         if settings.travelpayouts_token and live else None,
         forecast=pick_forecast(settings) if live else NoForecast(),
         predictions=predictions,
+        transfers=TransferData(observed=observed),
+        wins=wins if live else None,
     )
+
+    def country(iata: str):
+        try:
+            return waypoints.get_airport(iata).country
+        except (KeyError, UnknownAirport):
+            return None
+
     return {
         "flights": flights,
         "waypoints": waypoints,
@@ -121,8 +139,11 @@ def build_services(settings: Settings) -> dict:
         "engine": engine,
         "checkout": CheckoutService(settings, flights, payments, insurance, queue, on_time, waypoints,
                                     engine.transfers, engine.weather, engine._condition),
-        "unlock": UnlockService(settings, flights, payments, telemetry, predictions),
+        "unlock": UnlockService(settings, flights, payments, telemetry, predictions, trips, country),
         "predictions": predictions,
+        "trips": trips,
+        "observed": observed,
+        "wins": wins,
     }
 
 
@@ -275,6 +296,45 @@ async def unlock(req: UnlockRequest, svc: dict = Depends(services)):
         return await svc["unlock"].execute(req)
     except UnlockValidationError as e:
         raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/trips/{trip_id}", response_model=TripView)
+async def trip(trip_id: str, svc: dict = Depends(services)):
+    """The traveller's trip page: transfer steps to check in, credit, and the outcome question."""
+    try:
+        return svc["trips"].get(trip_id)
+    except TripError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/trips/{trip_id}/steps", response_model=TripView)
+async def trip_step(trip_id: str, req: TripStepRequest, svc: dict = Depends(services)):
+    """Record a transfer step ("landed", "passport_done", ...) at the time of the tap."""
+    try:
+        out = svc["trips"].record_step(trip_id, req.step)
+    except TripError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 409, detail=str(e))
+    svc["observed"].invalidate()
+    return out
+
+
+@app.post("/api/trips/{trip_id}/outcome", response_model=TripView)
+async def trip_outcome(trip_id: str, req: TripOutcomeRequest, svc: dict = Depends(services)):
+    """The traveller's own answer to "did you make it?". Always wins over inferred outcomes."""
+    try:
+        return svc["trips"].report_outcome(trip_id, req.outcome, req.detail, predictions=svc["predictions"])
+    except TripError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 422, detail=str(e))
+
+
+@app.get("/api/track-record")
+async def track_record(svc: dict = Depends(services)):
+    """How the risk grades have held up: predicted vs actual completion, by grade."""
+    return {
+        "by_grade": svc["predictions"].calibration(),
+        **svc["trips"].summary(),
+        "route_memory_rows": svc["wins"].size(),
+    }
 
 
 @app.get("/api/metrics")

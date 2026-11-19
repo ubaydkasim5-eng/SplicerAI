@@ -7,6 +7,17 @@ import { Button } from "@/components/ui/button";
 import { money } from "@/lib/utils";
 import type { Itinerary, UnlockResult } from "@/lib/types";
 
+/** Same search details as the results page, so the trip knows the traveller's passport lane. */
+function searchDetails(): { checked_bag?: boolean; nationality?: string } {
+  if (typeof window === "undefined") return {};
+  const q = new URLSearchParams(window.location.search);
+  const out: { checked_bag?: boolean; nationality?: string } = {};
+  if (q.get("bag") === "1") out.checked_bag = true;
+  const n = q.get("nationality");
+  if (n && n.length === 2) out.nationality = n.toUpperCase();
+  return out;
+}
+
 /** Launch lever: pay the flat fee, get a booking link for each ticket. */
 export function UnlockPanel({
   itinerary,
@@ -37,6 +48,7 @@ export function UnlockPanel({
           payment_method: "pm_mock_ok",
           search_id: searchId ?? undefined,
           idempotency_key: attemptKey.current,
+          ...searchDetails(),
         }),
       });
       const json = await res.json();
@@ -86,6 +98,17 @@ export function UnlockPanel({
             {w}
           </p>
         ))}
+        {result.trip_id && (
+          <a
+            href={`/trip/${result.trip_id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block rounded-xl bg-brand/15 px-3 py-2 font-semibold text-brand hover:bg-brand/25"
+          >
+            Your trip page: check in during the transfer and earn credit →
+            <span className="block font-normal text-white/60">Save this link. It is private to you.</span>
+          </a>
+        )}
       </div>
     );
   }

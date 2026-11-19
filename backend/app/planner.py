@@ -11,6 +11,10 @@ No paid searches happen here. Three free sources compete for the slots:
   3. Corridor     - geometric prior along the great circle, so a cold start (no
                     memory, no route map) still works.
 
+Before all three, transfer cities that already produced winning splices on this
+route (wins.SpliceWins) take the first slots, and cities priced repeatedly on
+the route without ever winning are skipped.
+
 A few slots are always reserved for airports with no price history, so fare
 memory keeps growing instead of only re-checking past winners.
 """
@@ -26,16 +30,18 @@ from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint, rank
 @dataclass(frozen=True)
 class Candidate:
     waypoint: Waypoint
-    selected_by: str                     # fare_memory | route_map | corridor | hub | exploration
+    selected_by: str                     # past_winner | fare_memory | route_map | corridor | hub | exploration
     est_usd_cents_pp: Optional[int] = None
 
 
 class Pass1Planner:
-    def __init__(self, settings: Settings, repo: InMemoryWaypointRepository, fare_memory=None, route_map=None):
+    def __init__(self, settings: Settings, repo: InMemoryWaypointRepository, fare_memory=None, route_map=None,
+                 wins=None):
         self.s = settings
         self.repo = repo
         self.memory = fare_memory
         self.routes = route_map
+        self.wins = wins
 
     def _airport(self, iata: str) -> Optional[Airport]:
         try:
@@ -49,6 +55,18 @@ class Pass1Planner:
         chosen: Dict[str, Candidate] = {}
         too_expensive = set()
 
+        # 0. Past winners on this route first; repeat losers never.
+        if self.wins is not None:
+            too_expensive |= self.wins.losers(origin.iata, dest.iata)
+            winner_slots = min(s.winner_slots, max(0, slots - s.exploration_hubs))
+            for h, rate, n_wins, best in self.wins.winners(origin.iata, dest.iata, on.month):
+                if len(chosen) >= winner_slots:
+                    break
+                ap = self._airport(h)
+                wp = make_waypoint(origin, dest, ap, s) if ap else None
+                if wp:
+                    chosen[h] = Candidate(wp, "past_winner")
+
         # 1. Fare memory: both ends priced before.
         out_mem = self.memory.from_origin(origin.iata, on) if self.memory else {}
         in_mem = self.memory.into_dest(dest.iata, on) if self.memory else {}
@@ -59,6 +77,8 @@ class Pass1Planner:
         for est, h in remembered:
             if len(chosen) >= memory_slots:
                 break
+            if h in chosen:
+                continue
             if baseline_usd_pp is not None and est >= baseline_usd_pp * s.memory_slack:
                 too_expensive.add(h)
                 continue

@@ -61,6 +61,7 @@ class SplicerEngine:
         weather: Optional[WeatherTable] = None,
         forecast: Optional[ForecastProvider] = None,
         predictions=None,
+        wins=None,
     ):
         self.settings = settings
         self.waypoints = waypoints
@@ -76,8 +77,9 @@ class SplicerEngine:
         self.weather = weather or WeatherTable()
         self.forecast = forecast or NoForecast()
         self.predictions = predictions
+        self.wins = wins
         self._forecasts: dict = {}
-        self.planner = Pass1Planner(settings, waypoints, fare_memory, route_map)
+        self.planner = Pass1Planner(settings, waypoints, fare_memory, route_map, wins)
         self._areas: dict = {}
 
     # ------------------------------------------------------------------ backtracking
@@ -328,6 +330,14 @@ class SplicerEngine:
         result.itineraries = arbitrage.rank(itineraries, s.max_itineraries_per_waypoint, s.max_results)
         result.stop_options = arbitrage.stop_options(result.itineraries)
         result.waypoints_considered = [self._wp_out(c, c.waypoint.airport.iata in priced) for c in candidates]
+        if self.wins is not None:
+            best: dict = {}
+            for it in itineraries:      # every splice cheaper than the regular fare, before display limits
+                best[it.waypoint.iata] = max(best.get(it.waypoint.iata, 0.0), it.savings_pct)
+            try:
+                self.wins.record(origin.iata, dest.iata, on.month, priced, best)
+            except Exception:
+                pass    # memory is best-effort; never fail a search over it
         result.provider_requests = counter[0]
         return result
 

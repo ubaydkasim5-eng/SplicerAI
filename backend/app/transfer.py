@@ -18,6 +18,8 @@ Each part has a typical time and a slow time (a bad but plausible day, roughly
 the 90th percentile). The risk model checks the connection against both.
 
 Data, most specific first:
+  * Splicer travellers' own check-ins at that airport (trips.ObservedTransfers),
+                                     once enough trips have been recorded
   * app/data/transfer_waits.csv.gz  passport-control waits by airport and hour,
                                      built from CBP Airport Wait Times by
                                      scripts/build_transfer_waits.py (US airports)
@@ -92,8 +94,9 @@ def _pair(row: dict, key: str, fallback: Tuple[int, int]) -> Tuple[int, int]:
 class TransferData:
     """Wait-time table and per-airport estimates. Missing files mean general estimates."""
 
-    def __init__(self, waits: Path = WAITS, hubs: Path = HUBS):
+    def __init__(self, waits: Path = WAITS, hubs: Path = HUBS, observed=None):
         self.waits_path, self.hubs_path = waits, hubs
+        self.observed = observed          # trips.ObservedTransfers, or None
         self.waits: Dict[str, Tuple[int, int, int]] = {}
         self.hubs: Dict[str, HubFacts] = {}
         self.default = DEFAULT
@@ -161,6 +164,13 @@ def estimate(
     facts = data.facts(hub.iata)
     parts: List[TransferPart] = []
     basis = facts.basis
+    seen = []
+
+    def observed(step: str, group: str = "*"):
+        hit = data.observed.get(hub.iata, step, group) if data.observed is not None else None
+        if hit:
+            seen.append(hit.n)
+        return (hit.typical, hit.slow) if hit else None
 
     wide = leg1.duration_minutes >= LONG_HAUL_MINUTES
     parts.append(TransferPart("Getting off the plane", 20 if wide else 10, 30 if wide else 15))
@@ -169,24 +179,29 @@ def estimate(
     if international_arrival:
         group = "citizen" if nationality and nationality.upper() == hub.country else "visitor"
         hour = leg1.arrives_at.astimezone(ZoneInfo(hub.tz)).hour if hub.tz else None
-        recorded = data.passport_wait(hub.iata, hour, group)
-        if recorded:
+        own = observed("passport", group)
+        recorded = None if own else data.passport_wait(hub.iata, hour, group)
+        if own:
+            t, s = own
+        elif recorded:
             t, s, basis = recorded
         else:
             t, s = facts.immigration
         parts.append(TransferPart("Passport control", t, s))
 
     if checked_bag:
-        parts.append(TransferPart("Collecting your bags", *facts.bags))
+        parts.append(TransferPart("Collecting your bags", *(observed("bags") or facts.bags)))
 
-    parts.append(TransferPart("Getting to departures", *facts.walk))
+    parts.append(TransferPart("Getting to departures", *(observed("walk") or facts.walk)))
 
     international_departure = departure_country != hub.country
     if checked_bag:
         cutoff = facts.cutoff_international if international_departure else facts.cutoff_domestic
         parts.append(TransferPart("Check-in closes before ticket 2 leaves", cutoff, cutoff))
     else:
-        sec_t, sec_s = facts.security
+        sec_t, sec_s = observed("security") or facts.security
         parts.append(TransferPart("Security and boarding", sec_t + GATE_CLOSE_MINUTES, sec_s + GATE_CLOSE_MINUTES))
 
+    if seen:
+        basis = f"Splicer travellers' own check-ins at {hub.iata} (up to {max(seen)} trips)"
     return TransferEstimate(tuple(parts), international_arrival, basis)
