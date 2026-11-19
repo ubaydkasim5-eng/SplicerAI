@@ -16,6 +16,35 @@ export interface Journey {
   minutes: number;
   /** "Nonstop", "1 stop · DEN", "Split in San Francisco · 5h 38m change". */
   how: string;
+  /** Time on each ticket and waiting between them, for the journey bar. */
+  segments?: Segment[];
+}
+
+export interface Segment {
+  kind: "ticket1" | "wait" | "ticket2" | "single";
+  minutes: number;
+  label: string;
+}
+
+/** Splicer's signature: the trip as a bar, sized by time. Ticket 1, the wait, ticket 2. */
+export function JourneyBar({ segments }: { segments: Segment[] }) {
+  return (
+    <span className="flex h-2 items-center gap-[3px]" aria-hidden>
+      {segments.map((s, i) => (
+        <span
+          key={i}
+          title={s.label}
+          style={{ flexGrow: Math.max(s.minutes, 20), flexBasis: 0 }}
+          className={cn(
+            s.kind === "ticket1" && "h-1.5 rounded-full bg-indigo",
+            s.kind === "ticket2" && "h-1.5 rounded-full bg-brand",
+            s.kind === "single" && "h-1.5 rounded-full bg-muted-foreground/60",
+            s.kind === "wait" && "h-0 border-t-2 border-dotted border-brand/60",
+          )}
+        />
+      ))}
+    </span>
+  );
 }
 
 function hhmm(iso: string) {
@@ -49,6 +78,11 @@ function JourneyLine({ j }: { j: Journey }) {
         · {j.how}
       </div>
       <div className="text-right text-sm tabular-nums text-muted-foreground sm:hidden">{duration(j.minutes)}</div>
+      {j.segments && j.segments.length > 0 && (
+        <div className="order-4 col-span-2 pt-0.5 sm:col-span-2">
+          <JourneyBar segments={j.segments} />
+        </div>
+      )}
     </div>
   );
 }

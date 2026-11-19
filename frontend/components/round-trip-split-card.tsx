@@ -29,6 +29,11 @@ function journeys(r: RtRow): Journey[] {
       to: b.outbound.destination,
       minutes: minutes(a.outbound.departs_at, b.outbound.arrives_at),
       how: `via ${hub}, ${r.s.outbound_layover_minutes >= 24 * 60 ? stay(r.s.outbound_layover_minutes) : duration(r.s.outbound_layover_minutes)} change`,
+      segments: [
+        { kind: "ticket1", minutes: a.outbound.duration_minutes, label: `Ticket A, ${duration(a.outbound.duration_minutes)}` },
+        { kind: "wait", minutes: r.s.outbound_layover_minutes, label: `Wait in ${hub}` },
+        { kind: "ticket2", minutes: b.outbound.duration_minutes, label: `Ticket B, ${duration(b.outbound.duration_minutes)}` },
+      ],
     },
     {
       departs: b.inbound.departs_local,
@@ -37,6 +42,11 @@ function journeys(r: RtRow): Journey[] {
       to: a.inbound.destination,
       minutes: minutes(b.inbound.departs_at, a.inbound.arrives_at),
       how: `via ${hub}, ${r.s.return_layover_minutes >= 24 * 60 ? stay(r.s.return_layover_minutes) : duration(r.s.return_layover_minutes)} change`,
+      segments: [
+        { kind: "ticket2", minutes: b.inbound.duration_minutes, label: `Ticket B, ${duration(b.inbound.duration_minutes)}` },
+        { kind: "wait", minutes: r.s.return_layover_minutes, label: `Wait in ${hub}` },
+        { kind: "ticket1", minutes: a.inbound.duration_minutes, label: `Ticket A, ${duration(a.inbound.duration_minutes)}` },
+      ],
     },
   ];
 }

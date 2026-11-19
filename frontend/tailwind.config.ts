@@ -19,6 +19,7 @@ const config: Config = {
         ink: { DEFAULT: "hsl(var(--ink))", soft: "hsl(var(--ink-soft))" },
         brand: "hsl(var(--brand))",
         cta: "hsl(var(--cta))",
+        indigo: "hsl(var(--indigo))",
         primary: { DEFAULT: "hsl(var(--primary))", foreground: "hsl(var(--primary-foreground))" },
         secondary: { DEFAULT: "hsl(var(--secondary))", foreground: "hsl(var(--secondary-foreground))" },
         muted: { DEFAULT: "hsl(var(--muted))", foreground: "hsl(var(--muted-foreground))" },
@@ -33,8 +34,8 @@ const config: Config = {
       },
       borderRadius: { lg: "var(--radius)", md: "calc(var(--radius) - 4px)", sm: "calc(var(--radius) - 8px)" },
       boxShadow: {
-        lift: "0 1px 2px hsl(211 85% 13% / 0.04), 0 12px 32px -12px hsl(211 85% 13% / 0.18)",
-        float: "0 2px 4px hsl(211 85% 13% / 0.06), 0 30px 60px -20px hsl(211 85% 13% / 0.35)",
+        lift: "0 1px 2px hsl(235 40% 3% / 0.3), 0 12px 32px -12px hsl(235 40% 3% / 0.45)",
+        float: "0 2px 4px hsl(235 40% 3% / 0.35), 0 30px 60px -20px hsl(235 40% 3% / 0.6)",
       },
     },
   },

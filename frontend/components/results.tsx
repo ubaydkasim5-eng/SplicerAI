@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
 import { ItineraryCard } from "@/components/itinerary-card";
+import { RouteArc } from "@/components/route-arc";
 import { FlightRow } from "@/components/flight-row";
 import { BookButtons, RegularTicketCard } from "@/components/regular-ticket";
 import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { cn, duration, localTime, money, stay } from "@/lib/utils";
-import type { BookingLink, DirectionResult, FlightOffer, Itinerary, RiskAssessment } from "@/lib/types";
+import type { Airport, BookingLink, DirectionResult, FlightOffer, Itinerary, RiskAssessment } from "@/lib/types";
 
 const PAGE = 8;
 
@@ -29,6 +30,7 @@ export function regularJourney(f: FlightOffer): Journey {
     to: f.destination,
     minutes: f.duration_minutes,
     how: `${stopsText(f)} · one ticket`,
+    segments: [{ kind: "single", minutes: f.duration_minutes, label: `One ticket, ${duration(f.duration_minutes)}` }],
   };
 }
 
@@ -42,6 +44,11 @@ function splitJourney(it: Itinerary): Journey {
     to: b.destination,
     minutes: it.total_duration_minutes,
     how: `2 tickets, split in ${it.waypoint.city} (${wait})`,
+    segments: [
+      { kind: "ticket1", minutes: a.duration_minutes, label: `Ticket 1, ${duration(a.duration_minutes)}` },
+      { kind: "wait", minutes: it.layover_minutes, label: `Wait in ${it.waypoint.city}, ${wait}` },
+      { kind: "ticket2", minutes: b.duration_minutes, label: `Ticket 2, ${duration(b.duration_minutes)}` },
+    ],
   };
 }
 
@@ -146,6 +153,9 @@ export function DirectionResults({
   const shown = sf.shown.slice(0, limit);
 
   const priced = waypoints.filter((w) => w.priced);
+  // Distinct split points, best first, for the route map.
+  const stops: Airport[] = [];
+  for (const i of result.itineraries) if (!stops.some((s) => s.iata === i.waypoint.iata)) stops.push(i.waypoint);
   const checked = priced.map((w) => `${w.airport.city} (${w.airport.iata})`);
   const when = localTime(`${result.date}T`).date;
 
@@ -175,6 +185,7 @@ export function DirectionResults({
         when={when}
         origin={origin.city}
         destination={destination.city}
+        map={<RouteMap origin={origin} destination={destination} stops={stops} />}
         summary={
           best ? (
             <span className="inline-flex items-center gap-1.5 font-semibold text-risk-low">
@@ -309,30 +320,46 @@ export function DirectionResults({
   );
 }
 
+/** The trip as an arc, with the split cities placed along it. */
+export function RouteMap({ origin, destination, stops }: { origin: Airport; destination: Airport; stops: Airport[] }) {
+  return (
+    <div className="w-full">
+      <RouteArc origin={origin} destination={destination} stops={stops} className="w-full" />
+      <div className="-mt-1 flex justify-between px-[3%] font-mono text-xs font-semibold text-muted-foreground">
+        <span>{origin.iata}</span>
+        <span>{destination.iata}</span>
+      </div>
+    </div>
+  );
+}
+
 function Header({
   title,
   when,
   origin,
   destination,
   summary,
+  map,
 }: {
   title: string;
   when: string;
   origin: string;
   destination: string;
   summary?: React.ReactNode;
+  map?: React.ReactNode;
 }) {
   return (
-    <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b pb-3">
-      <div>
+    <header className="hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
+      <div className="space-y-2">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           {title} · {when}
         </p>
-        <h2 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight">
+        <h2 className="flex items-center gap-2 font-display text-2xl font-bold tracking-tight sm:text-3xl">
           {origin} <ArrowRight className={cn("h-5 w-5 text-muted-foreground")} aria-hidden /> {destination}
         </h2>
+        {summary && <p className="text-sm">{summary}</p>}
       </div>
-      {summary && <p className="text-sm">{summary}</p>}
+      {map}
     </header>
   );
 }

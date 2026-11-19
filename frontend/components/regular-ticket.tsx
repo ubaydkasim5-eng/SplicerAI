@@ -18,7 +18,7 @@ export function BookButtons({ links, dark }: { links: BookingLink[]; dark?: bool
           className={cn(
             "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors",
             i === 0
-              ? "bg-cta text-white hover:brightness-110"
+              ? "bg-cta text-ink hover:brightness-110"
               : dark
                 ? "border border-white/20 text-white hover:bg-white/10"
                 : "border bg-card hover:bg-muted",

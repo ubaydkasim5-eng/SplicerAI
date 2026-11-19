@@ -111,6 +111,7 @@ async def run(args):
                     "hubs_shortlisted": len(r.waypoints_considered),
                     "hubs_priced": sum(w.priced for w in r.waypoints_considered),
                     "paid_requests": r.provider_requests,
+                    "grade": best.risk.grade if best else None,
                 }
                 rows.append(row)
                 if r.baseline is not None:

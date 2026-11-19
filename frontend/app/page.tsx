@@ -6,6 +6,7 @@ import { TripVerdict } from "@/components/trip-verdict";
 import { RiskNotice } from "@/components/risk-consent";
 import { PriceHints, PricesChecked } from "@/components/price-accuracy";
 import { RoundTripSplits } from "@/components/round-trip-split-card";
+import { RouteMap } from "@/components/results";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
@@ -167,12 +168,21 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
             {outcome.data.round_trip_splits.length > 0 && (
               <section aria-labelledby="rt-splits" className="space-y-4">
                 <div>
-                  <h2 id="rt-splits" className="border-b pb-3 font-display text-2xl font-bold tracking-tight">
-                    Whole trip options
-                    <span className="mt-0.5 block font-sans text-sm font-normal tracking-normal text-muted-foreground">
-                      The regular round trip, and two round-trip tickets through a hub (often the biggest saving)
-                    </span>
-                  </h2>
+                  <div className="hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
+                    <h2 id="rt-splits" className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
+                      Whole trip options
+                      <span className="mt-1 block font-sans text-sm font-normal tracking-normal text-muted-foreground">
+                        The regular round trip, and two round-trip tickets through a hub (often the biggest saving)
+                      </span>
+                    </h2>
+                    <RouteMap
+                      origin={outcome.data.outbound.origin}
+                      destination={outcome.data.outbound.destination}
+                      stops={outcome.data.round_trip_splits
+                        .map((s) => s.hub)
+                        .filter((h, i, all) => all.findIndex((x) => x.iata === h.iata) === i)}
+                    />
+                  </div>
                 </div>
                 <RoundTripSplits
                   splits={outcome.data.round_trip_splits}
