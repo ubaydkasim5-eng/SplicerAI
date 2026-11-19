@@ -65,6 +65,37 @@ CREATE TABLE IF NOT EXISTS search_events (
     itineraries       INTEGER NOT NULL,
     best_savings_pct  REAL
 );
+CREATE TABLE IF NOT EXISTS predictions (
+    search_id          TEXT NOT NULL,
+    itinerary_id       TEXT NOT NULL,
+    ts                 REAL NOT NULL,
+    model_version      TEXT NOT NULL,
+    origin             TEXT NOT NULL,
+    hub                TEXT NOT NULL,
+    destination        TEXT NOT NULL,
+    leg1_flight        TEXT NOT NULL,
+    leg1_departs_utc   TEXT NOT NULL,
+    leg1_arrives_utc   TEXT NOT NULL,
+    leg2_flight        TEXT NOT NULL,
+    leg2_departs_utc   TEXT NOT NULL,
+    layover_minutes    INTEGER NOT NULL,
+    stop_nights        INTEGER NOT NULL,
+    checked_bag        INTEGER NOT NULL,
+    nationality        TEXT,
+    grade              TEXT,
+    completion_chance  REAL,
+    transfer_minutes   INTEGER,
+    recovery_options   INTEGER,
+    weather_note       TEXT,
+    factors_json       TEXT,
+    unlocked_at        REAL,                -- traveller unlocked / booked this splice
+    outcome            TEXT,                -- completed | missed_connection | cancelled | other (filled later)
+    outcome_detail     TEXT,
+    outcome_at         REAL,
+    PRIMARY KEY (search_id, itinerary_id)
+);
+CREATE INDEX IF NOT EXISTS pr_itin ON predictions (itinerary_id);
+
 CREATE TABLE IF NOT EXISTS funnel_events (
     ts         REAL NOT NULL,
     kind       TEXT NOT NULL,     -- unlock | booking | link_click
@@ -268,3 +299,74 @@ class Telemetry:
             "revenue_usd": round(revenue, 2),
             "duffel_excess_search_fees_usd_est": round(excess * DUFFEL_EXCESS_FEE_USD, 2),
         }
+
+
+# ---------------------------------------------------------------- prediction log
+
+RISK_MODEL_VERSION = "chain-v1"
+
+
+class PredictionLog:
+    """Every risk prediction shown, with its inputs, and blank outcome fields.
+
+    Comparing what was predicted with what actually happened (filled in later by the
+    outcome checker) is how the risk scores get calibrated, and over time it is data
+    nobody else has.
+    """
+
+    def __init__(self, store: LocalStore):
+        self.store = store
+
+    def log_shown(self, search_id: Optional[str], req, itineraries) -> int:
+        import json
+        sid = search_id or uuid.uuid4().hex[:16]
+        rows = []
+        now = time.time()
+        for it in itineraries:
+            l1, l2 = it.legs[0], it.legs[-1]
+            r = it.risk
+            rows.append((
+                sid, it.id, now, RISK_MODEL_VERSION, l1.origin, it.waypoint.iata, l2.destination,
+                l1.flight_number, l1.departs_at.isoformat(), l1.arrives_at.isoformat(),
+                l2.flight_number, l2.departs_at.isoformat(), it.layover_minutes, it.stop_nights,
+                1 if req.checked_bag else 0, req.nationality, r.grade, r.completion_chance, r.transfer_minutes,
+                r.recovery_options, r.weather, json.dumps(r.factors, sort_keys=True),
+            ))
+        if rows:
+            self.store.executemany(
+                "INSERT OR IGNORE INTO predictions (search_id, itinerary_id, ts, model_version, origin, hub, "
+                "destination, leg1_flight, leg1_departs_utc, leg1_arrives_utc, leg2_flight, leg2_departs_utc, "
+                "layover_minutes, stop_nights, checked_bag, nationality, grade, completion_chance, transfer_minutes, "
+                "recovery_options, weather_note, factors_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
+        return len(rows)
+
+    def mark_unlocked(self, itinerary_id: str, search_id: Optional[str] = None) -> int:
+        if search_id:
+            sql, params = ("UPDATE predictions SET unlocked_at=? WHERE itinerary_id=? AND search_id=? "
+                           "AND unlocked_at IS NULL", (time.time(), itinerary_id, search_id))
+        else:
+            sql, params = ("UPDATE predictions SET unlocked_at=? WHERE itinerary_id=? AND unlocked_at IS NULL",
+                           (time.time(), itinerary_id))
+        with self.store._lock:
+            cur = self.store._conn.execute(sql, params)
+            return cur.rowcount
+
+    def record_outcome(self, itinerary_id: str, outcome: str, detail: Optional[str] = None) -> int:
+        """For the outcome checker (next round): what actually happened to an unlocked trip."""
+        with self.store._lock:
+            cur = self.store._conn.execute(
+                "UPDATE predictions SET outcome=?, outcome_detail=?, outcome_at=? "
+                "WHERE itinerary_id=? AND unlocked_at IS NOT NULL",
+                (outcome, detail, time.time(), itinerary_id))
+            return cur.rowcount
+
+    def calibration(self) -> List[dict]:
+        """Predicted vs actual by grade, for trips with a recorded outcome."""
+        rows = self.store.execute(
+            "SELECT grade, COUNT(*), AVG(completion_chance), "
+            "AVG(CASE WHEN outcome='completed' THEN 1.0 ELSE 0.0 END) "
+            "FROM predictions WHERE outcome IS NOT NULL GROUP BY grade ORDER BY grade")
+        return [{"grade": g, "trips": n, "predicted": round(p or 0, 3), "actual": round(a or 0, 3)}
+                for g, n, p, a in rows]

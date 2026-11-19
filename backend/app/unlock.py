@@ -19,8 +19,10 @@ class UnlockValidationError(Exception):
 
 
 class UnlockService:
-    def __init__(self, settings: Settings, flights: FlightProvider, payments: PaymentGateway, telemetry=None):
+    def __init__(self, settings: Settings, flights: FlightProvider, payments: PaymentGateway, telemetry=None,
+                 predictions=None):
         self.settings = settings
+        self.predictions = predictions
         self.flights = flights
         self.payments = payments
         self.telemetry = telemetry
@@ -79,6 +81,10 @@ class UnlockService:
             )
             if self.telemetry is not None:
                 self.telemetry.funnel("unlock", req.search_id, fee_cents / 100)
+            if self.predictions is not None and len(legs) == 2:
+                import hashlib
+                itin = hashlib.sha1(f"{legs[0].id}+{legs[1].id}".encode()).hexdigest()[:16]
+                self.predictions.mark_unlocked(itin, req.search_id)
             if key:
                 self._done[key] = result
             return result

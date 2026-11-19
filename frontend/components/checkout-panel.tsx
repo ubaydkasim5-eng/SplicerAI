@@ -8,6 +8,16 @@ import { Label } from "@/components/ui/label";
 import { money } from "@/lib/utils";
 import type { CheckoutResult, Itinerary } from "@/lib/types";
 
+function searchDetails(): { checked_bag?: boolean; nationality?: string } {
+  if (typeof window === "undefined") return {};
+  const q = new URLSearchParams(window.location.search);
+  const out: { checked_bag?: boolean; nationality?: string } = {};
+  if (q.get("bag") === "1") out.checked_bag = true;
+  const n = q.get("nationality");
+  if (n && n.length === 2) out.nationality = n.toUpperCase();
+  return out;
+}
+
 export function CheckoutPanel({
   itinerary,
   passengers,
@@ -55,6 +65,8 @@ export function CheckoutPanel({
           payment_method: "pm_mock_ok",
           add_protection: protect,
           idempotency_key: attemptKey.current,
+          // Same search details as the results, so protection is priced on the same risk.
+          ...searchDetails(),
         }),
       });
       const json = await res.json();

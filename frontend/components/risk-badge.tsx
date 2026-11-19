@@ -1,5 +1,5 @@
 import { cn } from "@/lib/utils";
-import type { RiskLevel } from "@/lib/types";
+import type { RiskAssessment, RiskLevel } from "@/lib/types";
 
 const STYLES: Record<RiskLevel, { label: string; text: string; bg: string; dot: string }> = {
   low: { label: "Low risk", text: "text-risk-low", bg: "bg-risk-low/10 border-risk-low/30", dot: "bg-risk-low" },
@@ -17,14 +17,24 @@ function missText(p: number) {
   return `missed ~${Math.round(p * 100)}% of the time`;
 }
 
+const GRADE_LABEL: Record<NonNullable<RiskAssessment["grade"]>, string> = {
+  A: "Very likely to work",
+  B: "Likely to work",
+  C: "Some risk",
+  D: "Risky",
+};
+
 export function RiskBadge({
   level,
+  grade,
   score,
   miss,
   history,
   className,
 }: {
   level: RiskLevel;
+  /** Whole-trip grade: when present it replaces the score and miss chance on the badge. */
+  grade?: RiskAssessment["grade"];
   score?: number;
   /** History-based miss chance: shown instead of the score when we have it. */
   miss?: number | null;
@@ -34,7 +44,7 @@ export function RiskBadge({
   const s = STYLES[level];
   return (
     <span
-      title={history ? `Based on real flights: ${history}` : undefined}
+      title={history ? `Based on ${history}` : undefined}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
         s.bg,
@@ -43,8 +53,15 @@ export function RiskBadge({
       )}
     >
       <span className={cn("h-2 w-2 rounded-full", s.dot)} aria-hidden />
-      {s.label}
-      {miss != null ? (
+      {grade ? (
+        <>
+          Grade {grade}
+          <span className="font-normal opacity-80">· {GRADE_LABEL[grade]}</span>
+        </>
+      ) : (
+        s.label
+      )}
+      {grade ? null : miss != null ? (
         <span className="font-normal opacity-80">· {missText(miss)}</span>
       ) : (
         score !== undefined && <span className="font-normal opacity-80">· {score}/100</span>

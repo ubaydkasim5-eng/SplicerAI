@@ -83,6 +83,7 @@ export function ItineraryCard({
             )}
             <RiskBadge
               level={it.risk.level}
+              grade={it.risk.grade}
               score={it.risk.score}
               miss={it.risk.miss_chance}
               history={it.risk.history}
@@ -125,13 +126,34 @@ export function ItineraryCard({
             {details && (
               <div className="mt-3 grid gap-3 rounded-2xl bg-muted/60 p-4 text-xs sm:grid-cols-2">
                 <div>
-                  <div className="mb-1 font-semibold">Why this risk score</div>
+                  <div className="mb-1 font-semibold">
+                    {it.risk.grade ? `Why grade ${it.risk.grade}` : "Why this risk score"}
+                  </div>
                   <ul className="space-y-1 text-muted-foreground">
                     {it.risk.reasons.map((r) => (
                       <li key={r}>{r}</li>
                     ))}
-                    {!stopover && <li>Minimum connection time here is {duration(it.mct_minutes)}</li>}
+                    {!stopover && !it.risk.transfer_steps?.length && (
+                      <li>Minimum connection time here is {duration(it.mct_minutes)}</li>
+                    )}
                   </ul>
+                  {!stopover && !!it.risk.transfer_steps?.length && (
+                    <>
+                      <div className="mb-1 mt-3 font-semibold">
+                        Your transfer in {it.waypoint.city}: about {duration(it.risk.transfer_minutes ?? 0)}
+                      </div>
+                      <ul className="space-y-1 text-muted-foreground">
+                        {it.risk.transfer_steps.map((t) => (
+                          <li key={t.label} className="flex justify-between gap-3">
+                            <span>{t.label}</span>
+                            <span className="tabular-nums">
+                              {t.minutes} min{t.slow_minutes > t.minutes ? ` (up to ${t.slow_minutes})` : ""}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
                 </div>
                 <div>
                   <div className="mb-1 font-semibold">Good to know</div>

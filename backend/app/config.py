@@ -112,6 +112,21 @@ class Settings:
     min_savings_after_fee_usd: float = 0.0
     hide_visa_blocked: bool = True
 
+    # Pricing (see project doc "Pricing structure"). fee_mode "flat" keeps the flat
+    # service_fee_usd above; "savings_share" charges booking costs + a share of the saving,
+    # for when Splicer sells the tickets itself. Off (flat, $0) until then.
+    fee_mode: str = "flat"                      # flat | savings_share
+    fee_savings_share: float = 0.15             # share of the traveller's saving
+    fee_per_ticket_usd: float = 3.0             # Duffel order fee, per ticket
+    fee_fare_pct: float = 0.01                  # Duffel managed-content fee, share of fare
+    fee_card_pct: float = 0.03                  # card processing, share of everything charged
+    min_savings_after_fee_pct: float = 0.0      # e.g. 0.10: traveller keeps 10%+ of the regular fare
+    min_savings_after_fee_usd_domestic: float = 0.0   # domestic trips; min_savings_after_fee_usd is international
+
+    # Risk engine
+    weather_forecast: str = "none"              # none | nws | open-meteo
+    open_meteo_api_key: Optional[str] = None
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
@@ -139,6 +154,15 @@ def get_settings() -> Settings:
         max_requests_per_direction=_int("SPLICER_MAX_REQUESTS_PER_DIRECTION", 80),
         service_fee_usd=_float("SPLICER_SERVICE_FEE_USD", 0.0),
         min_savings_after_fee_usd=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_USD", 0.0),
+        fee_mode=os.environ.get("SPLICER_FEE_MODE", "flat").lower(),
+        fee_savings_share=_float("SPLICER_FEE_SAVINGS_SHARE", 0.15),
+        fee_per_ticket_usd=_float("SPLICER_FEE_PER_TICKET_USD", 3.0),
+        fee_fare_pct=_float("SPLICER_FEE_FARE_PCT", 0.01),
+        fee_card_pct=_float("SPLICER_FEE_CARD_PCT", 0.03),
+        min_savings_after_fee_pct=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_PCT", 0.0),
+        min_savings_after_fee_usd_domestic=_float("SPLICER_MIN_SAVINGS_AFTER_FEE_USD_DOMESTIC", 0.0),
+        weather_forecast=os.environ.get("SPLICER_WEATHER_FORECAST", "none").lower(),
+        open_meteo_api_key=os.environ.get("OPEN_METEO_API_KEY") or None,
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),
         max_detour_ratio=_float("SPLICER_MAX_DETOUR_RATIO", 1.40),

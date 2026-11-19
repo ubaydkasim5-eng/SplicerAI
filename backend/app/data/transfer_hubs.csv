@@ -1,0 +1,5 @@
+# Per-airport self-transfer estimates, minutes. "typical" is a normal day, "slow" a bad but plausible one.
+# The "*" row is the default for any airport not listed. Add researched airports below it, with a source.
+# Recorded passport-control waits (transfer_waits.csv.gz, from CBP) take priority over immigration_* here.
+iata,immigration_typical,immigration_slow,security_typical,security_slow,walk_typical,walk_slow,bags_typical,bags_slow,cutoff_international,cutoff_domestic,source
+*,30,60,20,40,15,25,25,45,60,45,general estimate

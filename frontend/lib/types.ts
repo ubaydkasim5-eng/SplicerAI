@@ -62,6 +62,23 @@ export interface RiskAssessment {
   miss_chance?: number | null;
   /** What that chance is based on, e.g. "AA1248 DFW-JFK, 1,180 flights, Sep 2025 to Aug 2026". */
   history?: string | null;
+  /** Whole-trip grade, A (safest) to D. Shown instead of percentages. */
+  grade?: "A" | "B" | "C" | "D" | null;
+  /** Chance the whole trip works, 0..1. Kept for calibration; not displayed. */
+  completion_chance?: number | null;
+  /** Typical minutes the self-transfer takes. */
+  transfer_minutes?: number | null;
+  transfer_steps?: TransferStep[];
+  /** Later ticket-2 flights within 24 h, if ticket 2 is missed. */
+  recovery_options?: number | null;
+  /** Weather or season note for the connection day. */
+  weather?: string | null;
+}
+
+export interface TransferStep {
+  label: string;
+  minutes: number;
+  slow_minutes: number;
 }
 
 export interface Itinerary {

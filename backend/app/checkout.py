@@ -18,9 +18,12 @@ import uuid
 from functools import partial
 from typing import Awaitable, Callable, Dict, List, Optional
 
-from . import risk
+from zoneinfo import ZoneInfo
+
 from .config import Settings
-from .matching import self_transfer_mct
+from .matching import classify, self_transfer_mct
+from .transfer import TransferData
+from .weather import WeatherTable
 from .models import BookingRecord, CheckoutRequest, CheckoutResult, CheckoutStatus, FlightOffer
 from .providers.flights import BookingError, FlightProvider, OfferExpired
 from .providers.services import (
@@ -114,6 +117,9 @@ class CheckoutService:
         queue: BookingQueue,
         on_time: OnTimeProvider,
         waypoints: InMemoryWaypointRepository,
+        transfers: Optional[TransferData] = None,
+        weather: Optional[WeatherTable] = None,
+        forecast_condition=None,
     ):
         self.settings = settings
         self.flights = flights
@@ -122,6 +128,9 @@ class CheckoutService:
         self.queue = queue
         self.on_time = on_time
         self.waypoints = waypoints
+        self.transfers = transfers or TransferData()
+        self.weather = weather or WeatherTable()
+        self.forecast_condition = forecast_condition
         self._runs: Dict[str, asyncio.Future] = {}
 
     async def execute(self, req: CheckoutRequest) -> CheckoutResult:
@@ -157,7 +166,8 @@ class CheckoutService:
             raise CheckoutValidationError("Legs are priced in different currencies")
         return legs
 
-    async def _protection_premium(self, legs: List[FlightOffer], fare_cents: int) -> int:
+    async def _protection_premium(self, legs: List[FlightOffer], fare_cents: int, checked_bag: bool = False,
+                                  nationality: Optional[str] = None) -> int:
         """Same risk-based quote the search showed, recomputed server-side."""
         l1, l2 = legs
         try:
@@ -170,8 +180,29 @@ class CheckoutService:
         except UnknownAirport as e:
             raise CheckoutValidationError(f"Unknown airport {e.args[0]}")
         layover = int((l2.departs_at - l1.arrives_at).total_seconds() // 60)
-        score = risk.assess(layover, mct, *(await self.on_time.history(l1))).score
-        return self.insurance.quote_cents(fare_cents, score)
+        hub = self.waypoints.get_airport(l1.destination)
+        dest = self.waypoints.get_airport(l2.destination)
+        tz = ZoneInfo(hub.tz)
+        nights = (l2.departs_at.astimezone(tz).date() - l1.arrives_at.astimezone(tz).date()).days
+        bucket = classify(layover, nights, mct + self.settings.safety_buffer, self.settings)
+
+        def country(iata):
+            try:
+                return self.waypoints.get_airport(iata).country
+            except (KeyError, UnknownAirport):
+                return None
+
+        async def no_forecast(_hub, _on):
+            return None
+
+        from .engine import assess_splice
+        condition = self.forecast_condition or no_forecast
+        assessment = await assess_splice(
+            l1, l2, hub, dest, layover, mct, bool(bucket), checked_bag, nationality,
+            await self.on_time.history(l1), await self.on_time.history(l2),
+            self.transfers, self.weather, condition, country,
+        )
+        return self.insurance.quote_cents(fare_cents, assessment.score)
 
     async def _execute(self, req: CheckoutRequest, key: str) -> CheckoutResult:
         legs = self._load_offers(req)
@@ -180,7 +211,7 @@ class CheckoutService:
         fare_cents = sum(l.price_cents for l in legs)
         premium_cents = 0
         if req.add_protection:
-            premium_cents = await self._protection_premium(legs, fare_cents)
+            premium_cents = await self._protection_premium(legs, fare_cents, req.checked_bag, req.nationality)
 
         # 1. Hold funds.
         try:

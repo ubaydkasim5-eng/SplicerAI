@@ -35,7 +35,8 @@ from .providers.services import (
     MockPaymentGateway,
     StripePaymentGateway,
 )
-from .store import FareMemory, LocalStore, RouteMap, Telemetry
+from .store import FareMemory, LocalStore, PredictionLog, RouteMap, Telemetry
+from .weather import NoForecast, NWSForecast, OpenMeteoForecast
 from .unlock import UnlockService, UnlockValidationError
 from .visa import VisaChecker
 from .waypoints import InMemoryWaypointRepository, MockRouteGraph, PostGISWaypointRepository, UnknownAirport
@@ -57,6 +58,15 @@ def pick_flight_provider(settings: Settings) -> FlightProvider:
     return MockFlightProvider(**ttl)
 
 
+def pick_forecast(settings: Settings):
+    """Weather forecasts for connection airports: off unless configured."""
+    if settings.weather_forecast == "nws":
+        return NWSForecast()
+    if settings.weather_forecast == "open-meteo" and settings.open_meteo_api_key:
+        return OpenMeteoForecast(settings.open_meteo_api_key)
+    return NoForecast()
+
+
 def build_services(settings: Settings) -> dict:
     """Pick real adapters where credentials exist, mocks everywhere else."""
     flights = pick_flight_provider(settings)
@@ -69,6 +79,7 @@ def build_services(settings: Settings) -> dict:
     fare_memory = FareMemory(store, fx)
     route_map = RouteMap(store)
     telemetry = Telemetry(store)
+    predictions = PredictionLog(store)
     if live:
         flights.observer = fare_memory.record   # every live price becomes fare memory
 
@@ -94,6 +105,8 @@ def build_services(settings: Settings) -> dict:
         fx=fx, visa=VisaChecker(), telemetry=telemetry,
         hints=TravelpayoutsHints(settings.travelpayouts_token, settings.travelpayouts_marker)
         if settings.travelpayouts_token and live else None,
+        forecast=pick_forecast(settings) if live else NoForecast(),
+        predictions=predictions,
     )
     return {
         "flights": flights,
@@ -106,8 +119,10 @@ def build_services(settings: Settings) -> dict:
         "telemetry": telemetry,
         "fx": fx,
         "engine": engine,
-        "checkout": CheckoutService(settings, flights, payments, insurance, queue, on_time, waypoints),
-        "unlock": UnlockService(settings, flights, payments, telemetry),
+        "checkout": CheckoutService(settings, flights, payments, insurance, queue, on_time, waypoints,
+                                    engine.transfers, engine.weather, engine._condition),
+        "unlock": UnlockService(settings, flights, payments, telemetry, predictions),
+        "predictions": predictions,
     }
 
 
@@ -267,4 +282,5 @@ async def metrics(days: int = Query(30, ge=1, le=365), svc: dict = Depends(servi
     """Unit economics: searches per conversion, paid requests per search, estimated Duffel excess fees."""
     out = svc["telemetry"].summary(days)
     out["fare_memory_observations"] = svc["fare_memory"].size()
+    out["risk_calibration"] = svc["predictions"].calibration()   # predicted vs actual, by grade
     return out

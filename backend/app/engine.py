@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import arbitrage, geo, links, risk, roundtrip
+from . import arbitrage, geo, links, pricing, risk, roundtrip, transfer
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -40,6 +40,7 @@ from .planner import Candidate, Pass1Planner
 from .providers.flights import CHECKED_BAGS, REQUEST_COUNTER, FlightProvider
 from .providers.services import InsuranceProvider, OnTimeProvider
 from .waypoints import InMemoryWaypointRepository
+from .weather import ForecastProvider, NoForecast, WeatherTable
 
 
 class SplicerEngine:
@@ -56,6 +57,10 @@ class SplicerEngine:
         visa=None,
         telemetry=None,
         hints=None,
+        transfers: Optional[transfer.TransferData] = None,
+        weather: Optional[WeatherTable] = None,
+        forecast: Optional[ForecastProvider] = None,
+        predictions=None,
     ):
         self.settings = settings
         self.waypoints = waypoints
@@ -67,6 +72,11 @@ class SplicerEngine:
         self.visa = visa
         self.telemetry = telemetry
         self.hints = hints
+        self.transfers = transfers or transfer.TransferData()
+        self.weather = weather or WeatherTable()
+        self.forecast = forecast or NoForecast()
+        self.predictions = predictions
+        self._forecasts: dict = {}
         self.planner = Pass1Planner(settings, waypoints, fare_memory, route_map)
         self._areas: dict = {}
 
@@ -142,6 +152,10 @@ class SplicerEngine:
                 sum(1 for r in results for w in r.waypoints_considered if w.priced),
                 len(its), max((i.savings_pct for i in its), default=None),
             )
+
+        if self.predictions is not None:
+            for r in results:
+                self.predictions.log_shown(search_id, req, r.itineraries)
 
         hints = await self._price_hints(origin, dest, req, results, trip, split_fares)
 
@@ -370,23 +384,27 @@ class SplicerEngine:
             return []
         cur = trip.currency
         baseline = int(round(trip.baseline * 100))
-        fee = self._fee_cents(cur)
-        min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", cur) or 0
+        min_after = self._min_after(baseline, origin, dest, cur)
+        gate = pricing.active(s)
         matches = []
+        fees = {}
         for hub, a, b in fares:
             for m in roundtrip.match(origin, hub, dest, a, b, s):
                 pa, pb = self._in(m.a.price_cents, m.a.currency, cur), self._in(m.b.price_cents, m.b.currency, cur)
                 if pa is None or pb is None:
                     continue
                 total = pa + pb
-                if baseline - total <= 0 or ((fee or min_after) and baseline - total - fee <= min_after):
+                fee = self._split_fee(total, baseline - total, 2, cur)
+                if baseline - total <= 0 or (gate and baseline - total - fee <= min_after):
                     continue
+                fees[id(m)] = fee
                 matches.append((total, m))
         matches.sort(key=lambda t: t[0])
         matches = matches[: 6 * s.rt_split_results]
         flights = {f.id: f for _, m in matches for f in (m.a.outbound, m.b.inbound)}
         hist = await asyncio.gather(*(self.on_time.history(f) for f in flights.values()))
         otp = dict(zip(flights.keys(), hist))
+        by_total = {}
         built = [
             roundtrip.build(
                 m, origin, dest, total, baseline, trip.baseline_kind or "round_trip", cur, req.return_date,
@@ -396,9 +414,12 @@ class SplicerEngine:
             )
             for total, m in matches
         ]
+        for (total, m), split in zip(matches, built):
+            by_total[split.id] = fees[id(m)]
         splits = roundtrip.rank(built, per_hub=3, limit=s.rt_split_results)
         if splits:
             best = splits[0]
+            fee = by_total.get(best.id, 0)
             trip.best_round_trip_split = best.total
             current = None if trip.best_total is None else trip.best_total + trip.fees
             if current is None or best.total + fee / 100 < current:
@@ -429,10 +450,15 @@ class SplicerEngine:
         def c(cents: int, currency: str) -> Optional[int]:
             return self._in(cents, currency, cur)
 
-        def best_split(r: DirectionResult) -> Optional[int]:
-            vals = [c(int(round(i.spliced_price * 100)), i.currency) for i in r.itineraries]
-            vals = [v for v in vals if v is not None]
-            return min(vals) if vals else None
+        def best_split(r: DirectionResult) -> Optional[Tuple[int, int]]:
+            """(ticket price, Splicer fee) of the split that is cheapest once its fee is paid."""
+            vals = []
+            for i in r.itineraries:
+                price = c(int(round(i.spliced_price * 100)), i.currency)
+                fee_i = c(int(round(i.service_fee * 100)), i.currency) or 0
+                if price is not None:
+                    vals.append((price + fee_i, price, fee_i))
+            return min(vals)[1:] if vals else None
 
         split_out_before, split_back_before = best_split(out), best_split(back)   # before trip filtering
         ow_out = c(out.baseline.price_cents, out.baseline.currency) if out.baseline else None
@@ -454,22 +480,22 @@ class SplicerEngine:
         baseline, kind = min(candidates)
         summary.baseline, summary.baseline_kind = baseline / 100, kind
 
-        fee = self._fee_cents(cur)
-
-        def option(ow: Optional[int], split: Optional[int]) -> Tuple[Optional[int], Optional[str], int]:
+        def option(ow: Optional[int], split: Optional[Tuple[int, int]]) -> Tuple[Optional[int], Optional[str], int]:
             """Cheapest way to fly one direction: (ticket price, kind, Splicer fee). A split
             only wins if it is still cheaper once its fee is paid."""
             opts = []
             if ow is not None:
                 opts.append((ow, ow, "one_way", 0))
             if split is not None:
-                opts.append((split + fee, split, "split", fee))
+                price, paid = split
+                opts.append((price + paid, price, "split", paid))
             if not opts:
                 return None, None, 0
             _, price, kind, paid = min(opts)
             return price, kind, paid
 
-        min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", cur) or 0
+        min_after = self._min_after(baseline, out.origin, out.destination, cur)
+        gate = pricing.active(s)
         hidden = 0
         best_other = {
             id(out): option(ow_back, best_split(back)),
@@ -485,8 +511,9 @@ class SplicerEngine:
                     continue
                 total = mine + other
                 saving = baseline - total
+                fee = self._split_fee(mine, saving, 2, cur)
                 after_fee = saving - fee - other_fee
-                if saving <= 0 or ((fee or min_after) and after_fee <= min_after):
+                if saving <= 0 or (gate and after_fee <= min_after):
                     hidden += 1
                     continue
                 it.trip = TripContext(baseline=baseline / 100, baseline_kind=kind, other_direction=other / 100,
@@ -495,6 +522,7 @@ class SplicerEngine:
                 it.net_savings = saving / 100
                 it.savings_pct = round(100 * saving / baseline, 1)
                 it.savings_after_fee = after_fee / 100
+                it.service_fee = fee / 100
                 it.currency = cur
                 kept.append(it)
             r.itineraries = arbitrage.rank(kept, s.max_itineraries_per_waypoint, s.max_results)
@@ -508,19 +536,22 @@ class SplicerEngine:
             return summary
         best_total = out_best + back_best
         fees = out_fee + back_fee
-        summary.fee_per_split = fee / 100
+        summary.fee_per_split = (out_fee or back_fee) / 100
+        # (tickets, tickets + fee) for the cheapest whole trip that uses a split in either direction.
         with_split = [t for t in (
-            None if split_out_before is None else split_out_before + back_best,
-            None if split_back_before is None else out_best + split_back_before,
+            None if split_out_before is None else (sum(split_out_before[:1]) + back_best,
+                                                   sum(split_out_before) + back_best),
+            None if split_back_before is None else (out_best + split_back_before[0],
+                                                    out_best + sum(split_back_before)),
         ) if t is not None]
         if with_split:
-            summary.best_split_total = min(with_split) / 100
+            summary.best_split_total = min(t[0] for t in with_split) / 100
         summary.best_total, summary.best_outbound, summary.best_inbound = best_total / 100, out_kind, back_kind
         summary.savings, summary.fees = (baseline - best_total) / 100, fees / 100
 
         money = lambda cents: f"{cur} {cents / 100:,.2f}"  # noqa: E731
         regular = "the regular round-trip ticket" if kind == "round_trip" else "two regular one-way tickets"
-        if "split" in (out_kind, back_kind) and baseline - best_total - fees > min_after:
+        if "split" in (out_kind, back_kind) and baseline - best_total - fees > (min_after if gate else 0):
             summary.verdict = "split"
             summary.message = (f"Splitting saves {money(baseline - best_total)} on the whole trip "
                                f"against {regular} at {money(baseline)}.")
@@ -528,7 +559,7 @@ class SplicerEngine:
             summary.verdict = kind
             summary.message = f"Book {regular}: {money(baseline)}. No split makes the whole trip cheaper."
             if with_split:
-                worst = min(with_split) + fee - baseline
+                worst = min(t[1] for t in with_split) - baseline
                 if worst > 0:
                     summary.message = (f"Book {regular}: {money(baseline)}. The cheapest trip using a split "
                                        f"would cost {money(worst)} more, including our fee.")
@@ -590,27 +621,74 @@ class SplicerEngine:
             b = self._in(c.leg2.price_cents, c.leg2.currency, baseline.currency)
             return None if a is None or b is None else a + b
 
-        # Price first, then fetch on-time data only for inbound flights that survive.
+        # Price first, then fetch delay history only for flights that survive.
         profitable = [c for c in connections if (t := total(c)) is not None and t < baseline.price_cents]
-        inbound = {c.leg1.id: c.leg1 for c in profitable}
-        hist = await asyncio.gather(*(self.on_time.history(o) for o in inbound.values()))
-        otp = dict(zip(inbound.keys(), hist))
+        flights = {}
+        for c in profitable:
+            flights[c.leg1.id] = c.leg1
+            flights[c.leg2.id] = c.leg2
+        hist = await asyncio.gather(*(self.on_time.history(o) for o in flights.values()))
+        otp = dict(zip(flights.keys(), hist))
 
-        fee = self._fee_cents(baseline.currency)
-        min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", baseline.currency) or 0
+        min_after = self._min_after(baseline.price_cents, origin, dest, baseline.currency)
         found: List[Itinerary] = []
         for c in profitable:
-            assessment = risk.assess(c.layover_minutes, c.mct_minutes, *otp[c.leg1.id])
-            quote = self.insurance.quote_cents(total(c), assessment.score)
-            it = arbitrage.build_itinerary(c, hub, baseline, assessment, quote, self.fx, fee, min_after)
+            assessment = await self._assess(c, origin, hub, dest, req, otp, leg2)
+            spliced = total(c)
+            fee = self._split_fee(spliced, baseline.price_cents - spliced, 2, baseline.currency)
+            quote = self.insurance.quote_cents(spliced, assessment.score)
+            it = arbitrage.build_itinerary(c, hub, baseline, assessment, quote, self.fx, fee,
+                                           min_after if pricing.active(s) else 0)
             if it:
                 it.notices = self._notices(it, hub)
                 found.append(it)
         return len(leg1) * len(leg2), found
 
-    def _fee_cents(self, currency: str) -> int:
-        usd = int(round(self.settings.service_fee_usd * 100))
-        return (self._in(usd, "USD", currency) or usd) if usd else 0
+    def _country(self, iata: str) -> Optional[str]:
+        try:
+            return self.waypoints.get_airport(iata).country
+        except KeyError:
+            return None
+
+    async def _condition(self, hub: Airport, on: date) -> Optional[str]:
+        key = (hub.iata, on, date.today())      # forecasts change: re-ask each day
+        if len(self._forecasts) > 5000:
+            self._forecasts.clear()
+        if key not in self._forecasts:
+            try:
+                self._forecasts[key] = await self.forecast.condition(hub, on)
+            except Exception:
+                self._forecasts[key] = None
+        return self._forecasts[key]
+
+    @staticmethod
+    def _recovery(c: Connection, leg2: List[FlightOffer]) -> Tuple[int, Optional[float]]:
+        """Later ticket-2 flights within 24 h, and hours to the next one we saw (if any)."""
+        later = {(o.flight_number, o.departs_at) for o in leg2 if o.departs_at > c.leg2.departs_at}
+        within = [d for _, d in later if d <= c.leg2.departs_at + timedelta(hours=24)]
+        nxt = min((d for _, d in later), default=None)
+        hours = None if nxt is None else (nxt - c.leg2.departs_at).total_seconds() / 3600
+        return len(within), hours
+
+    async def _assess(self, c: Connection, origin: Airport, hub: Airport, dest: Airport, req: SearchRequest,
+                      otp: dict, leg2: List[FlightOffer]):
+        """Whole-trip risk for one splice: both tickets, the transfer, the connection day's weather."""
+        recovery, hours = self._recovery(c, leg2)
+        return await assess_splice(
+            c.leg1, c.leg2, hub, dest, c.layover_minutes, c.mct_minutes, c.stop_nights > 0,
+            req.checked_bag, req.nationality, otp[c.leg1.id], otp[c.leg2.id],
+            self.transfers, self.weather, self._condition, self._country, recovery, hours,
+        )
+
+    def _usd_to(self, currency: str):
+        return lambda cents: (self._in(cents, "USD", currency) or cents) if cents else 0
+
+    def _split_fee(self, tickets_cents: int, savings_cents: int, tickets: int, currency: str) -> int:
+        return pricing.fee_cents(self.settings, tickets_cents, savings_cents, tickets, self._usd_to(currency))
+
+    def _min_after(self, baseline_cents: int, origin, dest, currency: str) -> int:
+        domestic = origin.country == dest.country
+        return pricing.min_after_fee_cents(self.settings, baseline_cents, domestic, self._usd_to(currency))
 
     @staticmethod
     def _notices(it: Itinerary, hub: Airport) -> List[str]:
@@ -637,3 +715,23 @@ class SplicerEngine:
         if l1.stops or l2.stops:
             out.append("A ticket includes its own airline connection")
         return out
+
+
+async def assess_splice(l1: FlightOffer, l2: FlightOffer, hub: Airport, dest: Airport, layover: int, mct: int,
+                        next_day: bool, checked_bag: bool, nationality: Optional[str], hist1, hist2,
+                        transfers, weather, condition, country, recovery=None, hours=None):
+    """Shared by search and checkout, so the protection price charged matches the one shown.
+
+    hist1 / hist2: (on-time rate, delay stats or None) for each ticket.
+    condition(hub, date): awaitable forecast condition; country(iata): country code or None.
+    """
+    arrival_from = l1.via[-1] if l1.via else l1.origin
+    departure_to = l2.via[0] if l2.via else l2.destination
+    est = transfer.estimate(transfers, l1, l2, hub, country(arrival_from), country(departure_to),
+                            checked_bag, nationality)
+    on = l1.arrives_at.astimezone(ZoneInfo(hub.tz)).date()
+    day = weather.day(hub, on, await condition(hub, on))
+    return risk.assess_chain(
+        layover, mct, est, *hist1, *hist2, day=day, recovery_options=recovery, hours_to_next=hours,
+        next_day=next_day, destination_city=dest.city,
+    )

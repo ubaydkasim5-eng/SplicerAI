@@ -1,7 +1,7 @@
 """API and domain schemas."""
 from datetime import date, datetime
 from enum import Enum
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
@@ -137,6 +137,21 @@ class RiskAssessment(BaseModel):
     reasons: List[str]
     miss_chance: Optional[float] = None   # history-based chance of missing the connection
     history: Optional[str] = None         # what that chance is based on, in plain words
+    # Whole-trip model (risk engine v1). Shown to travellers: grade, reasons, transfer steps,
+    # recovery options. completion_chance and factors are kept for calibration, not displayed.
+    grade: Optional[str] = None                   # A (safest) .. D
+    completion_chance: Optional[float] = None     # chance the whole trip works, 0..1
+    transfer_minutes: Optional[int] = None        # typical time needed between the two tickets
+    transfer_steps: List["TransferStep"] = []
+    recovery_options: Optional[int] = None        # later ticket-2 flights within 24 h
+    weather: Optional[str] = None                 # weather / season note for the connection day
+    factors: Dict[str, float] = {}                # each failure chance, for the prediction log
+
+
+class TransferStep(BaseModel):
+    label: str
+    minutes: int          # typical
+    slow_minutes: int     # bad but plausible day
 
 
 # ---------- Module E: output ----------
@@ -359,6 +374,9 @@ class CheckoutRequest(BaseModel):
     payment_method: str = Field(..., description="Tokenised payment method, e.g. a Stripe pm_... id")
     add_protection: bool = False
     idempotency_key: Optional[str] = Field(None, max_length=120)
+    # Same as the search, so the protection price is recomputed on the same risk.
+    checked_bag: bool = False
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
 
 class BookingRecord(BaseModel):
@@ -418,6 +436,7 @@ class UnlockResult(BaseModel):
 
 
 # Forward references (BookingLink is declared after the search models).
+RiskAssessment.model_rebuild()
 Itinerary.model_rebuild()
 RoundTripSplice.model_rebuild()
 TripSummary.model_rebuild()
