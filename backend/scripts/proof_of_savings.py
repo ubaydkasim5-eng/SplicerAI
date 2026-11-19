@@ -8,6 +8,10 @@ How often does a spliced route beat the market fare, and by how much?
     # Real run (Duffel LIVE token; test-mode prices are fake):
     DUFFEL_API_TOKEN=duffel_live_... python -m scripts.proof_of_savings --dates 30 --every 3
 
+    # Free-tier run on Ignav (IGNAV_API_KEY in .env): a leaner search, 6 core
+    # corridors x 5 dates, stopping before 900 Ignav requests (free tier: 1,000).
+    python -m scripts.proof_of_savings --free-tier
+
 Writes results/proof_<timestamp>.csv (one row per route+date) and prints a summary:
 hit rate, median / p75 savings, best hubs, and paid searches used with the
 estimated Duffel excess-search cost. Every price fetched also lands in fare
@@ -29,6 +33,11 @@ from app.models import SearchRequest
 from app.store import DUFFEL_EXCESS_FEE_USD, DUFFEL_FREE_RATIO
 
 # Strategy corridors: Texas -> India, California -> East / Southeast Asia, plus the deck's examples.
+# Free tier: the corridors the thesis rests on, one or two per market.
+FREE_TIER_ROUTES = [("IAH", "BOM"), ("DFW", "DEL"), ("DFW", "HYD"), ("LAX", "BKK"), ("SFO", "MNL"), ("LAX", "SGN")]
+# A leaner search: fewer transfer cities priced, and a hard cap per search.
+LEAN = dict(pass2_hubs=8, exploration_hubs=2, hub_slots=3, winner_slots=3, max_requests_per_direction=30)
+
 DEFAULT_ROUTES = [
     ("IAH", "BOM"), ("IAH", "DEL"), ("DFW", "HYD"), ("DFW", "BLR"), ("DFW", "DEL"), ("AUS", "AMD"),
     ("LAX", "BKK"), ("SFO", "MNL"), ("LAX", "SGN"), ("SFO", "ICN"), ("LAX", "CEI"), ("DFW", "SIN"),
@@ -45,11 +54,18 @@ def pct(values, q):
 
 async def run(args):
     settings = get_settings()
-    settings = replace(settings, service_fee_usd=0.0)   # measure raw savings; the fee is a pricing decision
+    settings = replace(settings, service_fee_usd=0.0, fee_mode="flat")   # measure raw savings; fees are a pricing decision
+    if args.free_tier:
+        settings = replace(settings, **LEAN)
+        args.dates, args.every = (args.dates if args.dates != 10 else 5), (args.every if args.every != 3 else 7)
     svc = build_services(settings)
     engine, flights = svc["engine"], svc["flights"]
     live = flights.name != "mock"
-    routes = [tuple(r.upper().split("-")) for r in args.routes] if args.routes else (DEFAULT_ROUTES if live else MOCK_ROUTES)
+    if args.free_tier and not args.routes:
+        routes = FREE_TIER_ROUTES
+    else:
+        routes = [tuple(r.upper().split("-")) for r in args.routes] if args.routes else (DEFAULT_ROUTES if live else MOCK_ROUTES)
+    per_search_cap = settings.max_requests_per_direction
     start = date.today() + timedelta(days=args.lead)
     dates = [start + timedelta(days=i * args.every) for i in range(args.dates)]
 
@@ -58,9 +74,16 @@ async def run(args):
     path = out_dir / f"proof_{time.strftime('%Y%m%d_%H%M%S')}_{flights.name}.csv"
     rows, savings_pct, hubs, requests = [], [], Counter(), 0
     print(f"provider={flights.name}  routes={len(routes)}  dates={len(dates)}  -> {len(routes) * len(dates)} searches")
+    if args.budget:
+        print(f"budget: stop before {args.budget} provider requests (at most {per_search_cap} per search)")
+    stopped = False
     try:
-        for o, d in routes:
-            for day in dates:
+        # Dates in the outer loop, so a budget stop still leaves every route measured.
+        for day in dates:
+            for o, d in routes:
+                if args.budget and requests + per_search_cap > args.budget:
+                    stopped = True
+                    break
                 try:
                     res = await engine.search(SearchRequest(origin=o, destination=d, departure_date=day))
                 except Exception as e:
@@ -95,7 +118,10 @@ async def run(args):
                 if best:
                     hubs[best.waypoint.iata] += 1
                 print(f"  {o}-{d} {day}: base {row['baseline']} best {row['best_spliced']} "
-                      f"({row['savings_pct']}% via {row['hub']}) req={r.provider_requests}")
+                      f"({row['savings_pct']}% via {row['hub']}) req={r.provider_requests} total={requests}")
+            if stopped:
+                print(f"  budget reached: stopped at {requests} requests")
+                break
     finally:
         await flights.aclose()
 
@@ -122,6 +148,13 @@ async def run(args):
             print(f"  {name:<9} beats fare : {100 * len(hits) / len(vals):.0f}% of searches, {med}")
     print(f"top winning hubs         : {', '.join(f'{h} x{n}' for h, n in hubs.most_common(8)) or '-'}")
     print(f"paid searches used       : {requests}  ({requests / max(1, len(rows)):.0f} per search)")
+    if live and flights.name.lower().startswith("ignav"):
+        print(f"Ignav free tier          : {requests}/1000 used by this run (beyond 1,000: about $2 per 1,000)")
+    # Savings in dollars, which matter more than percentages for a $49-style fee decision.
+    dollars = [r["savings"] for r in rows if r["savings"]]
+    if dollars:
+        print(f"savings in dollars       : median ${statistics.median(dollars):,.0f}  "
+              f"share >= $200: {100 * sum(x >= 200 for x in dollars) / max(1, len(savings_pct)):.0f}% of searches")
     if live:
         print(f"est. Duffel excess fees  : ${max(0, requests - DUFFEL_FREE_RATIO) * DUFFEL_EXCESS_FEE_USD:.2f} "
               f"(with zero bookings, first {DUFFEL_FREE_RATIO} free)")
@@ -135,7 +168,13 @@ def main():
     ap.add_argument("--dates", type=int, default=10, help="number of departure dates per route")
     ap.add_argument("--every", type=int, default=3, help="days between departure dates")
     ap.add_argument("--lead", type=int, default=21, help="days from today to the first departure")
-    asyncio.run(run(ap.parse_args()))
+    ap.add_argument("--budget", type=int, default=0, help="stop before this many provider requests (0 = no limit)")
+    ap.add_argument("--free-tier", action="store_true",
+                    help="lean search, 6 core corridors x 5 weekly dates, budget 900 requests (Ignav free tier)")
+    args = ap.parse_args()
+    if args.free_tier and not args.budget:
+        args.budget = 900
+    asyncio.run(run(args))
 
 
 if __name__ == "__main__":
