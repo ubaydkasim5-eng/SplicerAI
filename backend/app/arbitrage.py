@@ -85,14 +85,15 @@ def build_itinerary(
     )
 
 
-def rank(itineraries: List[Itinerary], per_waypoint: int, limit: int) -> List[Itinerary]:
-    """Sort by net savings descending (safer option wins ties).
+HOUR_VALUE = 20.0   # same trade-off as the "Best" sort on the site: an hour of travel ~ $20
 
-    Each stop length keeps at most `per_waypoint` options through any one airport
-    and `limit` overall, so cheap next-day options cannot crowd out same-day ones
-    (or the reverse) and results stay geographically diverse.
-    """
-    key = lambda i: (-i.net_savings, -i.risk.score, i.total_duration_minutes)  # noqa: E731
+
+def value(it: Itinerary) -> float:
+    """Price plus time, so a slightly dearer but much faster split can still rank."""
+    return it.spliced_price + HOUR_VALUE * it.total_duration_minutes / 60
+
+
+def _select(itineraries: List[Itinerary], key, per_waypoint: int, limit: int) -> List[Itinerary]:
     seen: Dict[tuple, int] = {}
     kept: Dict[int, int] = {}
     flights: set = set()
@@ -110,6 +111,28 @@ def rank(itineraries: List[Itinerary], per_waypoint: int, limit: int) -> List[It
         kept[it.stop_nights] = kept.get(it.stop_nights, 0) + 1
         out.append(it)
     return out
+
+
+def rank(itineraries: List[Itinerary], per_waypoint: int, limit: int) -> List[Itinerary]:
+    """The splits worth showing, biggest saving first.
+
+    Three shortlists are merged so no kind of opportunity is lost: the biggest
+    savings (the original list), the best value (price plus time) and the fastest.
+    Each keeps at most `per_waypoint` options per airport and stop length and
+    `limit` per stop length, so results stay varied.
+    """
+    by_saving = lambda i: (-i.net_savings, -i.risk.score, i.total_duration_minutes)  # noqa: E731
+    by_value = lambda i: (value(i), -i.risk.score)  # noqa: E731
+    by_time = lambda i: (i.total_duration_minutes, -i.net_savings)  # noqa: E731
+    out: Dict[str, Itinerary] = {}
+    flights: set = set()
+    for key in (by_saving, by_value, by_time):
+        for it in _select(itineraries, key, per_waypoint, limit):
+            same = tuple((l.flight_number, l.departs_at) for l in it.legs)
+            if it.id not in out and same not in flights:
+                out[it.id] = it
+                flights.add(same)
+    return sorted(out.values(), key=by_saving)
 
 
 def stop_options(itineraries: List[Itinerary]) -> List[StopOption]:

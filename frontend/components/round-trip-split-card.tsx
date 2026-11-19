@@ -61,7 +61,12 @@ function rtFacets(r: RtRow): Facets {
     heads_home: j[1].departs,
     airlines: airlinesOf(flights),
     stop: r.kind === "regular" ? { code: "-", label: "No split" } : { code: r.s.hub.iata, label: r.s.hub.city },
-    kind: r.kind === "regular" ? "Regular round trip" : "Round-trip split",
+    kind:
+      r.kind === "regular"
+        ? "Regular round trip"
+        : Math.min(r.s.outbound_layover_minutes, r.s.return_layover_minutes) < 4 * 60
+          ? "Round-trip split, quick connection"
+          : "Round-trip split",
     simulated: flights.some((f) => f.source === "mock"),
   };
 }
@@ -115,6 +120,9 @@ export function RoundTripSplits({
                 <>
                   {r.s.id === first?.id && <Tag tone="info">Biggest saving</Tag>}
                   <RiskTag risk={r.s.risk} />
+                  {Math.min(r.s.outbound_layover_minutes, r.s.return_layover_minutes) < 4 * 60 && (
+                    <Tag tone="warn">Quick connection</Tag>
+                  )}
                   {r.s.date_changes.length > 0 && (
                     <Tag tone="warn">
                       {r.s.date_changes.length} date change{r.s.date_changes.length > 1 ? "s" : ""}

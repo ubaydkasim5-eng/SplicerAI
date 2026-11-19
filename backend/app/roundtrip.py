@@ -89,8 +89,9 @@ def match(origin: Airport, hub: Airport, dest: Airport, a_fares: List[TripFare],
             n_back = (a.inbound.departs_at.astimezone(tz).date() - b.inbound.arrives_at.astimezone(tz).date()).days
             if lay_out <= 0 or lay_back <= 0:
                 continue
-            bo = classify(lay_out, n_out, floor, settings)
-            bb = classify(lay_back, n_back, floor, settings)
+            intl = origin.country != hub.country or dest.country != hub.country
+            bo = classify(lay_out, n_out, floor, settings, intl)
+            bb = classify(lay_back, n_back, floor, settings, intl)
             if bo is None or bb is None:
                 continue
             out.append(Match(hub, a, b, lay_out, bo, lay_back, bb, mct))
@@ -170,9 +171,15 @@ def build(m: Match, origin: Airport, dest: Airport, total_cents: int, baseline_c
     )
 
 
-def rank(splits: List[RoundTripSplice], per_hub: int, limit: int) -> List[RoundTripSplice]:
-    """Biggest saving first; on a tie, fewer date changes, then the safer connection."""
-    key = lambda s: (-s.savings, len(s.date_changes), -s.risk.score)  # noqa: E731
+def trip_minutes(s: RoundTripSplice) -> int:
+    """Door to door both ways, including the changes at the hub."""
+    a, b = s.to_hub, s.hub_to_destination
+    out = (b.outbound.arrives_at - a.outbound.departs_at).total_seconds()
+    back = (a.inbound.arrives_at - b.inbound.departs_at).total_seconds()
+    return int((out + back) // 60)
+
+
+def _select(splits, key, per_hub: int, limit: int) -> List[RoundTripSplice]:
     seen, out, pairs = {}, [], set()
     for s in sorted(splits, key=key):
         pair = (s.to_hub.id, s.hub_to_destination.id)
@@ -184,3 +191,15 @@ def rank(splits: List[RoundTripSplice], per_hub: int, limit: int) -> List[RoundT
         if len(out) >= limit:
             break
     return out
+
+
+def rank(splits: List[RoundTripSplice], per_hub: int, limit: int) -> List[RoundTripSplice]:
+    """Biggest saving first, merged with the best-value and fastest splits so those are never cut."""
+    by_saving = lambda s: (-s.savings, len(s.date_changes), -s.risk.score)  # noqa: E731
+    by_value = lambda s: (s.total + 20.0 * trip_minutes(s) / 60, len(s.date_changes))  # noqa: E731
+    by_time = lambda s: (trip_minutes(s), -s.savings)  # noqa: E731
+    out: dict = {}
+    for key in (by_saving, by_value, by_time):
+        for s in _select(splits, key, per_hub, limit):
+            out.setdefault(s.id, s)
+    return sorted(out.values(), key=by_saving)

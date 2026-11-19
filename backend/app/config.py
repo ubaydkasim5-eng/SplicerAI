@@ -90,7 +90,11 @@ class Settings:
     safety_buffer: int = 15                 # required on top of MCT
     # Stop lengths. A splice is bucketed by how many hub-local calendar days pass
     # between landing and taking off again: 0 = same day, 1 = next day, 2, 3 ...
-    same_day_min_layover: int = 4 * 60      # never rushed, even when MCT is short
+    same_day_min_layover: int = 4 * 60      # relaxed connections: never rushed, even when MCT is short
+    # Quick connections are offered too (tagged, and graded by the risk engine): at least MCT + buffer,
+    # and never under these floors.
+    quick_min_layover: int = 2 * 60         # same country at the split
+    quick_min_layover_international: int = 3 * 60   # immigration and customs between tickets
     same_day_max_layover: int = 12 * 60     # an overnight wait in the airport still counts as same day
     day_stop_max_layover: int = 20 * 60     # land early, leave late the same day: a day in the city
     stopover_min_layover: int = 12 * 60     # a "next day" stop must give a real night, not a 2 am hop

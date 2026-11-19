@@ -37,15 +37,20 @@ def stop_label(nights: int) -> str:
     return {0: "Same day", 1: "Next day"}.get(nights, f"{nights}-day stop")
 
 
-def classify(layover: int, nights: int, floor: int, settings: Settings) -> Optional[int]:
+def quick_floor(settings: Settings, international: bool) -> int:
+    return settings.quick_min_layover_international if international else settings.quick_min_layover
+
+
+def classify(layover: int, nights: int, floor: int, settings: Settings, international: bool = False) -> Optional[int]:
     """Stop bucket for a layover, or None if it is not a connection Splicer offers.
 
-      same day   >= max(4 h, MCT + buffer); up to 20 h if leg 2 leaves the same
+      same day   >= max(2 h, MCT + buffer), or 3 h when the split crosses a border.
+                 Waits under 4 h are "quick connections" and are labelled so; up to 20 h if leg 2 leaves the same
                  calendar day, or up to 12 h if it is an overnight wait in the airport
       N days     leg 2 leaves N hub-local calendar days later (1..max_stop_nights),
                  with at least 12 h on the ground so there is a real night
     """
-    if layover < max(floor, settings.same_day_min_layover):
+    if layover < max(floor, quick_floor(settings, international)):
         return None
     if nights == 0:
         return 0 if layover <= settings.day_stop_max_layover else None
@@ -64,6 +69,7 @@ def match_connections(
     same_currency_only: bool = True,
     hub_tz: Optional[str] = None,
     allowed_nights: Optional[Iterable[int]] = None,
+    international: bool = False,
 ) -> List[Connection]:
     """Compare every Leg 1 arrival against every Leg 2 departure.
 
@@ -85,7 +91,7 @@ def match_connections(
             if layover <= 0:              # Leg 2 leaves before Leg 1 lands
                 continue
             nights = (l2.departs_at.astimezone(tz).date() - landed).days
-            bucket = classify(layover, nights, floor, settings)
+            bucket = classify(layover, nights, floor, settings, international)
             if bucket is None or (allowed is not None and bucket not in allowed):
                 continue
             mode = SpliceMode.express if bucket == 0 else SpliceMode.stopover

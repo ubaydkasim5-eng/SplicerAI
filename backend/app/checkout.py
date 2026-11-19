@@ -184,7 +184,9 @@ class CheckoutService:
         dest = self.waypoints.get_airport(l2.destination)
         tz = ZoneInfo(hub.tz)
         nights = (l2.departs_at.astimezone(tz).date() - l1.arrives_at.astimezone(tz).date()).days
-        bucket = classify(layover, nights, mct + self.settings.safety_buffer, self.settings)
+        origin = self.waypoints.get_airport(l1.origin)
+        bucket = classify(layover, nights, mct + self.settings.safety_buffer, self.settings,
+                          origin.country != hub.country or dest.country != hub.country)
 
         def country(iata):
             try:

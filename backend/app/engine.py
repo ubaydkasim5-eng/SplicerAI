@@ -368,10 +368,15 @@ class SplicerEngine:
         async def per_hub(hub: Airport):
             a = await self.flights.search_round_trip(origin.iata, hub.iata, req.departure_date, req.return_date,
                                                      req.passengers, max_connections=s.baseline_max_connections)
-            a = [f for f in a if roundtrip.avoids(f, ends)][: s.rt_split_fares]
+            a = [f for f in a if roundtrip.avoids(f, ends)]
+            # The cheapest ticket A fares, plus the fastest few so quick trips aren't cut on price.
+            fastest = sorted(a, key=lambda f: (f.outbound.duration_minutes + f.inbound.duration_minutes, f.price_cents))
+            a = list({f.id: f for f in a[: s.rt_split_fares] + fastest[:5]}.values())
             if not a:
                 return hub, [], []
-            pairs = roundtrip.ticket_b_dates(a[0], hub, req.return_date)
+            # Ticket B dates must fit inside ticket A: cover the cheapest and the fastest A.
+            pairs = list(dict.fromkeys(roundtrip.ticket_b_dates(a[0], hub, req.return_date)
+                                       + roundtrip.ticket_b_dates(fastest[0], hub, req.return_date)))
             if not pairs:
                 return hub, a, []
 
@@ -409,8 +414,17 @@ class SplicerEngine:
                     continue
                 fees[id(m)] = fee
                 matches.append((total, m))
+        # Keep the cheapest combinations and the fastest ones, then build and rank them.
+        def trip_min(m):
+            out = (m.b.outbound.arrives_at - m.a.outbound.departs_at).total_seconds()
+            back = (m.a.inbound.arrives_at - m.b.inbound.departs_at).total_seconds()
+            return (out + back) / 60
+        cap = 6 * s.rt_split_results
+        cheap = sorted(matches, key=lambda t: t[0])[:cap]
+        quick = sorted(matches, key=lambda t: (trip_min(t[1]), t[0]))[: 2 * s.rt_split_results]
+        value = sorted(matches, key=lambda t: t[0] + 2000 * trip_min(t[1]) / 60)[: 2 * s.rt_split_results]
+        matches = list({id(t[1]): t for t in cheap + quick + value}.values())
         matches.sort(key=lambda t: t[0])
-        matches = matches[: 6 * s.rt_split_results]
         flights = {f.id: f for _, m in matches for f in (m.a.outbound, m.b.inbound)}
         hist = await asyncio.gather(*(self.on_time.history(f) for f in flights.values()))
         otp = dict(zip(flights.keys(), hist))
@@ -623,7 +637,8 @@ class SplicerEngine:
 
         mct = self_transfer_mct(origin, hub, dest, s)
         connections: List[Connection] = match_connections(
-            leg1, leg2, mct, s, same_currency_only=self.fx is None, hub_tz=hub.tz, allowed_nights=nights
+            leg1, leg2, mct, s, same_currency_only=self.fx is None, hub_tz=hub.tz, allowed_nights=nights,
+            international=origin.country != hub.country or dest.country != hub.country
         )
 
         def total(c: Connection) -> Optional[int]:

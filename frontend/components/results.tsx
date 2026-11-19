@@ -45,6 +45,14 @@ function splitJourney(it: Itinerary): Journey {
   };
 }
 
+/** Waits under 4 hours are offered, but called out: less slack if the first flight is late. */
+const QUICK_MINUTES = 4 * 60;
+
+function splitKind(it: Itinerary) {
+  if (it.stop_nights >= 1) return "Overnight split";
+  return it.layover_minutes < QUICK_MINUTES ? "Quick-connection split" : "Same-day split";
+}
+
 const GRADE_TEXT = { A: "Very likely to work", B: "Likely to work", C: "Some risk", D: "Risky" } as const;
 
 export function RiskTag({ risk }: { risk: RiskAssessment }) {
@@ -81,7 +89,7 @@ function facets(r: Row): Facets {
     arrives: it.legs[it.legs.length - 1].arrives_local,
     airlines: airlinesOf(it.legs),
     stop: { code: it.waypoint.iata, label: it.waypoint.city },
-    kind: it.stop_nights >= 1 ? "Overnight split" : "Same-day split",
+    kind: splitKind(it),
     simulated: it.legs.some((l) => l.source === "mock"),
   };
 }
@@ -234,6 +242,7 @@ export function DirectionResults({
                     <>
                       {best?.id === r.it.id && <Tag tone="info">Biggest saving</Tag>}
                       <RiskTag risk={r.it.risk} />
+                      {splitKind(r.it) === "Quick-connection split" && <Tag tone="warn">Quick connection</Tag>}
                     </>
                   }
                 >

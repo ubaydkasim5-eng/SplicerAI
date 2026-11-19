@@ -146,7 +146,8 @@ def test_matching_rules():
     leg2 = [
         offer("before", "HUB", "BBB", 60),               # departs before landing
         at("under_mct", 90),
-        at("rushed", 200),                               # legal, but under the 4 h floor
+        at("too_quick", 110),                            # over MCT + buffer, but under the 2 h floor
+        at("quick", 150),                                # a quick connection: offered and labelled
         at("same_lo", 240),                              # 18:00 same day
         at("same_late", 9 * 60),                         # 23:00 same day
         at("overnight_wait", 11 * 60),                   # 01:00 next day, 11 h in the airport
@@ -159,8 +160,11 @@ def test_matching_rules():
     ]
     got = {c.leg2.id: c for c in match_connections(leg1, leg2, 120, S)}
     # Same day and next day only: 2- and 3-day stops are not offered.
-    assert list(got) == ["same_lo", "same_late", "overnight_wait", "short_night", "next_day"]
-    assert [got[k].stop_nights for k in got] == [0, 0, 0, 1, 1]
+    assert list(got) == ["quick", "same_lo", "same_late", "overnight_wait", "short_night", "next_day"]
+    assert [got[k].stop_nights for k in got] == [0, 0, 0, 0, 1, 1]
+    # Crossing a border at the split needs at least 3 h.
+    intl = {c.leg2.id for c in match_connections(leg1, leg2, 120, S, international=True)}
+    assert "quick" not in intl and "same_lo" in intl
     longer = {c.leg2.id for c in match_connections(leg1, leg2, 120, replace(S, max_stop_nights=3))}
     assert {"two_days", "three_days"} <= longer and "four_days" not in longer      # still configurable
     assert got["same_lo"].mode == SpliceMode.express and got["same_lo"].buffer_minutes == 120
@@ -182,7 +186,7 @@ def test_stop_buckets_use_hub_local_dates():
 def test_express_floor_never_drops_below_mct_plus_buffer():
     leg1 = [offer("a", "AAA", "HUB", 0, dur=120)]
     leg2 = [offer("x", "HUB", "BBB", 120 + 250)]
-    assert match_connections(leg1, leg2, 120, S)                 # 250 >= max(240, 135)
+    assert match_connections(leg1, leg2, 120, S)                 # 250 >= max(120, 135)
     assert not match_connections(leg1, leg2, 240, S)             # 250 <  240 + 15
 
 
@@ -242,7 +246,7 @@ def test_search_arithmetic_and_ordering():
             assert it.net_savings > 0
             assert l2.departs_at > l1.arrives_at
             assert it.layover_minutes >= it.mct_minutes + S.safety_buffer
-            assert it.layover_minutes >= S.same_day_min_layover
+            assert it.layover_minutes >= S.quick_min_layover
             if it.stop_nights == 0:
                 assert it.mode == SpliceMode.express and it.layover_minutes <= S.day_stop_max_layover
             else:
@@ -250,7 +254,8 @@ def test_search_arithmetic_and_ordering():
                 assert it.stop_nights <= S.max_stop_nights
             modes.add(it.mode)
             per_hub[(it.stop_nights, it.waypoint.iata)] = per_hub.get((it.stop_nights, it.waypoint.iata), 0) + 1
-        assert all(n <= S.max_itineraries_per_waypoint for n in per_hub.values())
+        # Up to per_waypoint from each shortlist (biggest saving, best value, fastest).
+        assert all(n <= 3 * S.max_itineraries_per_waypoint for n in per_hub.values())
     assert found_any
     assert modes == {SpliceMode.express, SpliceMode.stopover}   # every stop length evaluated by default
 
@@ -437,3 +442,19 @@ def test_http_api():
         ok = c.post("/api/checkout", json={"leg_offer_ids": [l["id"] for l in it["legs"]], "passengers": [pax], "payment_method": "pm_mock_ok"})
         assert ok.status_code == 200 and ok.json()["status"] == "confirmed"
         assert c.post("/api/checkout", json={"leg_offer_ids": ["x", "y"], "passengers": [pax], "payment_method": "pm"}).status_code == 409
+
+
+def test_rank_keeps_fast_and_good_value_splits_not_just_the_cheapest():
+    from app.arbitrage import rank
+    engine, _ = make_engine()
+    res = asyncio.run(engine.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
+    its = res.outbound.itineraries
+    assert its
+    # Feed rank a pool where the cheapest options are all slow: the fastest must still survive.
+    slow = [i.model_copy(update={"id": f"slow{n}", "net_savings": 500 - n, "total_duration_minutes": 3000,
+                                 "legs": [l.model_copy(update={"flight_number": f"S{n}{k}"}) for k, l in enumerate(i.legs)]})
+            for n, i in enumerate(its[:1] * 12)]
+    fast = its[0].model_copy(update={"id": "fast", "net_savings": 50, "total_duration_minutes": 600})
+    kept = rank(slow + [fast], per_waypoint=3, limit=5)
+    assert "fast" in {i.id for i in kept}
+    assert [i.net_savings for i in kept] == sorted((i.net_savings for i in kept), reverse=True)
