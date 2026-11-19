@@ -281,3 +281,18 @@ def test_forecast_snow_lowers_the_chance(tmp_path):
     for it in same_day:
         assert f_by[it.id].risk.completion_chance < s_by[it.id].risk.completion_chance
         assert "snow" in (f_by[it.id].risk.weather or "")
+
+
+def test_current_cbp_export_layout(tmp_path):
+    export = tmp_path / "ORD_2026-08.csv"
+    with open(export, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["AirportCode", "AirportName", "AverageWait", "FlightDate", "HourRange", "MaxWait",
+                    "NonUsaPassengerAverageWait", "TerminalName", "UsaPassengerAverageWait"])
+        for day in range(1, 16):
+            w.writerow(["ORD", "Chicago O'Hare", 20, f"2026-08-{day:02d}", "1500 - 1600", 60, 35 + day % 4, "Terminal 5", 15])
+    out = tmp_path / "waits.csv.gz"
+    assert build_waits([export], out) == 4
+    data = transfer.TransferData(waits=out, hubs=transfer.DATA / "missing.csv")
+    t, s, basis = data.passport_wait("ORD", 15, "visitor")
+    assert 35 <= t <= 38 and s >= t and "15:00" in basis

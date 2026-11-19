@@ -1,12 +1,12 @@
 """Build passport-control wait times from CBP Airport Wait Times (free, US government).
 
-Input:  CSV exports from https://awt.cbp.gov ("Export to Excel", saved as CSV), one or
-        more files covering the airports and months you want. Headers vary a little
-        between exports, so columns are matched by name:
-          airport   "Airport"
-          hour      "Hour" (e.g. "0600 - 0700")
-          citizen   "US Citizen Average Wait Time"
-          visitor   "Non US Average Wait Time"   (non-US citizens)
+Input:  CSV exports from https://awt.cbp.gov ("Export to CSV"), one file per airport
+        and date range. Columns used:
+          airport   AirportCode
+          hour      HourRange (e.g. "0600 - 0700")
+          citizen   UsaPassengerAverageWait
+          visitor   NonUsaPassengerAverageWait
+        (Older report layouts with "US Citizen Average Wait Time" etc. also work.)
 Output: app/data/transfer_waits.csv.gz
 
 Each row of the export is one airport, terminal, day and hour. For every
@@ -39,6 +39,10 @@ def _col(header, *needles):
     return None
 
 
+def _exact(header, name):
+    return next((c for c in header if c.strip().lower() == name.lower()), None)
+
+
 def _num(v):
     try:
         return float(str(v).strip())
@@ -61,10 +65,12 @@ def build(paths, out: Path) -> int:
         with open(path, newline="", encoding="utf-8-sig") as f:
             r = csv.DictReader(f)
             h = r.fieldnames or []
-            airport = _col(h, "airport")
-            hour = _col(h, "hour")
-            citizen = _col(h, "us citizen", "average") or _col(h, "us citizen", "avg")
-            visitor = _col(h, "non us", "average") or _col(h, "non-us", "average") or _col(h, "non us", "avg")
+            # Current awt.cbp.gov "Export to CSV" headers first, then the older report layout.
+            airport = _exact(h, "AirportCode") or _col(h, "airport")
+            hour = _exact(h, "HourRange") or _col(h, "hour")
+            citizen = _exact(h, "UsaPassengerAverageWait") or _col(h, "us citizen", "average")
+            visitor = (_exact(h, "NonUsaPassengerAverageWait") or _col(h, "non us", "average")
+                       or _col(h, "non-us", "average"))
             if not (airport and hour and citizen and visitor):
                 raise SystemExit(f"{path}: could not find airport/hour/citizen/visitor columns in {h}")
             for row in r:
