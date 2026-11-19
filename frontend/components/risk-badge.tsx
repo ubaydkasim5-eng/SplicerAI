@@ -12,10 +12,29 @@ const STYLES: Record<RiskLevel, { label: string; text: string; bg: string; dot: 
   high: { label: "High risk", text: "text-risk-high", bg: "bg-risk-high/10 border-risk-high/30", dot: "bg-risk-high" },
 };
 
-export function RiskBadge({ level, score, className }: { level: RiskLevel; score?: number; className?: string }) {
+function missText(p: number) {
+  if (p < 0.01) return "missed <1% of the time";
+  return `missed ~${Math.round(p * 100)}% of the time`;
+}
+
+export function RiskBadge({
+  level,
+  score,
+  miss,
+  history,
+  className,
+}: {
+  level: RiskLevel;
+  score?: number;
+  /** History-based miss chance: shown instead of the score when we have it. */
+  miss?: number | null;
+  history?: string | null;
+  className?: string;
+}) {
   const s = STYLES[level];
   return (
     <span
+      title={history ? `Based on real flights: ${history}` : undefined}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold",
         s.bg,
@@ -25,7 +44,11 @@ export function RiskBadge({ level, score, className }: { level: RiskLevel; score
     >
       <span className={cn("h-2 w-2 rounded-full", s.dot)} aria-hidden />
       {s.label}
-      {score !== undefined && <span className="font-normal opacity-80">· {score}/100</span>}
+      {miss != null ? (
+        <span className="font-normal opacity-80">· {missText(miss)}</span>
+      ) : (
+        score !== undefined && <span className="font-normal opacity-80">· {score}/100</span>
+      )}
     </span>
   );
 }

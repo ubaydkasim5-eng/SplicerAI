@@ -21,6 +21,10 @@ class OnTimeProvider:
     async def on_time_rate(self, offer: FlightOffer) -> float:
         raise NotImplementedError
 
+    async def history(self, offer: FlightOffer):
+        """(on-time rate, delay stats or None). Providers with real history return both."""
+        return await self.on_time_rate(offer), None
+
 
 class MockOnTimeProvider(OnTimeProvider):
     """Deterministic synthetic rate in [0.62, 0.95] per flight number."""

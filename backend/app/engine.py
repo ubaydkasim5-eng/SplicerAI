@@ -33,9 +33,11 @@ from .models import (
     TripSummary,
     VisaStatus,
     WaypointOut,
+    PriceHint,
+    RegularOption,
 )
 from .planner import Candidate, Pass1Planner
-from .providers.flights import REQUEST_COUNTER, FlightProvider
+from .providers.flights import CHECKED_BAGS, REQUEST_COUNTER, FlightProvider
 from .providers.services import InsuranceProvider, OnTimeProvider
 from .waypoints import InMemoryWaypointRepository
 
@@ -53,6 +55,7 @@ class SplicerEngine:
         fx=None,
         visa=None,
         telemetry=None,
+        hints=None,
     ):
         self.settings = settings
         self.waypoints = waypoints
@@ -63,6 +66,7 @@ class SplicerEngine:
         self.fx = fx
         self.visa = visa
         self.telemetry = telemetry
+        self.hints = hints
         self.planner = Pass1Planner(settings, waypoints, fare_memory, route_map)
         self._areas: dict = {}
 
@@ -108,6 +112,8 @@ class SplicerEngine:
     async def search(self, req: SearchRequest) -> SearchResponse:
         origin = self.waypoints.get_airport(req.origin)
         dest = self.waypoints.get_airport(req.destination)
+        # Every ticket priced with the same bags, so splits and regular fares compare fairly.
+        CHECKED_BAGS.set(req.passengers if req.checked_bag else 0)
 
         tasks = [self._direction(origin, dest, req.departure_date, req)]
         if req.return_date:
@@ -119,6 +125,7 @@ class SplicerEngine:
         results = await asyncio.gather(*tasks)
         trip = None
         rt_splits: List[RoundTripSplice] = []
+        split_fares: list = []
         if req.return_date:
             split_fares, split_requests = results.pop()
             round_trips, rt_requests = results.pop()
@@ -136,12 +143,15 @@ class SplicerEngine:
                 len(its), max((i.savings_pct for i in its), default=None),
             )
 
+        hints = await self._price_hints(origin, dest, req, results, trip, split_fares)
+
         return SearchResponse(
             query=req,
             outbound=results[0],
             inbound=results[1] if len(results) > 1 else None,
             trip=trip,
             round_trip_splits=rt_splits,
+            price_hints=hints,
             meta=SearchMeta(
                 inventory_source=self.flights.name,
                 waypoint_source=self.waypoints.source,
@@ -150,8 +160,81 @@ class SplicerEngine:
                 fx_source=self.fx.source if self.fx else "n/a",
                 fare_memory_observations=self.memory.size() if self.memory else 0,
                 search_id=search_id,
+                prices_checked_at=self._oldest_price(results, trip, rt_splits),
             ),
         )
+
+    @staticmethod
+    def _oldest_price(results, trip, rt_splits) -> Optional[datetime]:
+        """When the oldest price on the page was seen: the honest 'prices checked' time."""
+        flights = []
+        for r in results:
+            if r.baseline:
+                flights.append(r.baseline)
+            for it in r.itineraries:
+                flights.extend(it.legs)
+        if trip and trip.round_trip:
+            flights += [trip.round_trip.outbound, trip.round_trip.inbound]
+        for s in rt_splits:
+            flights += [s.to_hub.outbound, s.hub_to_destination.outbound]
+        seen = [f.observed_at for f in flights if f.observed_at]
+        return min(seen) if seen else None
+
+    async def _price_hints(self, origin: Airport, dest: Airport, req: SearchRequest, results, trip,
+                           split_fares) -> List[PriceHint]:
+        """Cached fares from elsewhere that beat our live price by 3%+. Free leads, never bookable offers."""
+        if self.hints is None or req.checked_bag:   # cached fares rarely include bags: not comparable
+            return []
+        pax = req.passengers
+        checks = []   # (origin, dest, back, label, live total, currency)
+        if req.return_date:
+            if trip and trip.baseline:
+                checks.append((origin.iata, dest.iata, req.return_date, "Whole trip, one ticket",
+                               trip.baseline, trip.currency))
+            for hub, a, _ in split_fares:
+                if a:
+                    checks.append((origin.iata, hub.iata, req.return_date, f"Ticket A to {hub.city}",
+                                   a[0].price, a[0].currency))
+        elif results[0].baseline:
+            b = results[0].baseline
+            checks.append((origin.iata, dest.iata, None, "One ticket", b.price, b.currency))
+        found = await asyncio.gather(*(
+            self.hints.cheapest(o, d, req.departure_date, back, label) for o, d, back, label, _, _ in checks
+        ))
+        out = []
+        for hint, (_, _, _, _, live, cur) in zip(found, checks):
+            if hint is None:
+                continue
+            live_usd = self._in(int(round(live * 100)), cur, "USD")
+            if live_usd is None:
+                continue
+            live_pp = live_usd / 100 / pax
+            if hint.price < live_pp * 0.97:
+                out.append(hint.model_copy(update={"live_price": round(live_pp, 2)}))
+        return out
+
+    @staticmethod
+    def _alternatives(offers: List[FlightOffer]) -> List[RegularOption]:
+        """Up to three other regular tickets from the baseline search, at no extra cost:
+        the cheapest nonstop (when the cheapest ticket connects), the fastest, the next cheapest."""
+        if len(offers) < 2:
+            return []
+        best, rest = offers[0], offers[1:]
+        out: List[RegularOption] = []
+        taken = {(best.flight_number, best.departs_at)}
+
+        def add(tag: str, f: Optional[FlightOffer]):
+            if f is not None and (f.flight_number, f.departs_at) not in taken:
+                taken.add((f.flight_number, f.departs_at))
+                out.append(RegularOption(tag=tag, flight=f))
+
+        if best.stops > 0:
+            add("Cheapest nonstop", next((f for f in rest if f.stops == 0), None))
+        fastest = min(rest, key=lambda f: (f.duration_minutes, f.price_cents))
+        if fastest.duration_minutes < best.duration_minutes:
+            add("Fastest", fastest)
+        add("Next cheapest", next((f for f in rest if (f.flight_number, f.departs_at) not in taken), None))
+        return out[:3]
 
     async def _direction(self, origin: Airport, dest: Airport, on: date, req: SearchRequest) -> DirectionResult:
         s = self.settings
@@ -174,6 +257,8 @@ class SplicerEngine:
             date=on,
             distance_km=round(geo.haversine_km(origin.point, dest.point), 1),
             baseline=baseline,
+            baseline_links=links.search_links(baseline, on) if baseline else [],
+            alternatives=self._alternatives(baseline_offers),
             waypoints_considered=[],
             combinations_evaluated=0,
             itineraries=[],
@@ -300,14 +385,14 @@ class SplicerEngine:
         matches.sort(key=lambda t: t[0])
         matches = matches[: 6 * s.rt_split_results]
         flights = {f.id: f for _, m in matches for f in (m.a.outbound, m.b.inbound)}
-        rates = await asyncio.gather(*(self.on_time.on_time_rate(f) for f in flights.values()))
-        otp = dict(zip(flights.keys(), rates))
+        hist = await asyncio.gather(*(self.on_time.history(f) for f in flights.values()))
+        otp = dict(zip(flights.keys(), hist))
         built = [
             roundtrip.build(
                 m, origin, dest, total, baseline, trip.baseline_kind or "round_trip", cur, req.return_date,
                 trip.round_trip,
-                risk.assess(m.out_layover, m.mct, otp[m.a.outbound.id]),
-                risk.assess(m.back_layover, m.mct, otp[m.b.inbound.id]),
+                risk.assess(m.out_layover, m.mct, *otp[m.a.outbound.id]),
+                risk.assess(m.back_layover, m.mct, *otp[m.b.inbound.id]),
             )
             for total, m in matches
         ]
@@ -508,14 +593,14 @@ class SplicerEngine:
         # Price first, then fetch on-time data only for inbound flights that survive.
         profitable = [c for c in connections if (t := total(c)) is not None and t < baseline.price_cents]
         inbound = {c.leg1.id: c.leg1 for c in profitable}
-        rates = await asyncio.gather(*(self.on_time.on_time_rate(o) for o in inbound.values()))
-        otp = dict(zip(inbound.keys(), rates))
+        hist = await asyncio.gather(*(self.on_time.history(o) for o in inbound.values()))
+        otp = dict(zip(inbound.keys(), hist))
 
         fee = self._fee_cents(baseline.currency)
         min_after = self._in(int(round(s.min_savings_after_fee_usd * 100)), "USD", baseline.currency) or 0
         found: List[Itinerary] = []
         for c in profitable:
-            assessment = risk.assess(c.layover_minutes, c.mct_minutes, otp[c.leg1.id])
+            assessment = risk.assess(c.layover_minutes, c.mct_minutes, *otp[c.leg1.id])
             quote = self.insurance.quote_cents(total(c), assessment.score)
             it = arbitrage.build_itinerary(c, hub, baseline, assessment, quote, self.fx, fee, min_after)
             if it:
@@ -531,8 +616,13 @@ class SplicerEngine:
     def _notices(it: Itinerary, hub: Airport) -> List[str]:
         l1, l2 = it.legs
         out = [f"Two separate tickets: collect your bags in {hub.city} and check in again for ticket 2"]
-        if l1.checked_bags and l2.checked_bags == 0:
+        if l1.bag_pricing is None and l1.checked_bags and l2.checked_bags == 0:
             out.append("Ticket 2 includes no checked bag; add one when booking")
+        for n, leg in ((1, l1), (2, l2)):
+            if leg.bag_pricing == "unknown":
+                out.append(f"Ticket {n}: the checked-bag fee isn't known yet and isn't in the price; check when booking")
+            elif leg.bag_pricing == "estimated":
+                out.append(f"Ticket {n}: price includes an estimated checked-bag fee")
         if it.stop_nights == 0 and it.layover_minutes > 8 * 60:
             out.append(f"Long wait in {hub.city} ({it.layover_minutes // 60} h); you can leave the airport if entry rules allow")
         tz = ZoneInfo(hub.tz)

@@ -59,7 +59,7 @@ export function UnlockPanel({
   if (result) {
     return (
       <div className="space-y-3 rounded-2xl border border-white/15 bg-white/5 p-3 text-xs">
-        <p className="font-semibold text-lime">{result.message}</p>
+        <p className="font-semibold text-brand">{result.message}</p>
         {result.legs.map((leg, i) => (
           <div key={leg.offer.id} className="space-y-1">
             <p className="font-semibold">
@@ -73,7 +73,7 @@ export function UnlockPanel({
                   href={l.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 font-semibold text-ink hover:bg-lime"
+                  className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 font-semibold text-ink hover:bg-brand"
                 >
                   {l.provider_name} <ExternalLink className="h-3 w-3" aria-hidden />
                 </a>

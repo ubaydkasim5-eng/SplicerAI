@@ -31,6 +31,12 @@ export interface FlightOffer {
   via?: string[];
   /** Every airline on the ticket, in flight order. */
   carriers?: Carrier[];
+  /** Checked bag requested: reported_included | estimated | unknown. */
+  bag_pricing?: "reported_included" | "estimated" | "unknown" | null;
+  /** false: the source could not confirm this price. */
+  price_verified?: boolean | null;
+  /** When the source last saw this price (UTC). */
+  observed_at?: string | null;
 }
 
 export interface Carrier {
@@ -52,6 +58,10 @@ export interface RiskAssessment {
   buffer_minutes: number;
   on_time_rate: number;
   reasons: string[];
+  /** Real-history chance of missing the connection (US flights only), 0..1. */
+  miss_chance?: number | null;
+  /** What that chance is based on, e.g. "AA1248 DFW-JFK, 1,180 flights, Sep 2025 to Aug 2026". */
+  history?: string | null;
 }
 
 export interface Itinerary {
@@ -135,12 +145,21 @@ export interface DirectionResult {
   date: string;
   distance_km: number;
   baseline: FlightOffer | null;
+  /** Where to buy the regular ticket. */
+  baseline_links: BookingLink[];
+  /** Other regular tickets from the same search: nonstop, fastest, next cheapest. */
+  alternatives: RegularOption[];
   waypoints_considered: Waypoint[];
   combinations_evaluated: number;
   itineraries: Itinerary[];
   stop_options: StopOption[];
   provider_requests: number;
   hidden_by_visa: number;
+}
+
+export interface RegularOption {
+  tag: string;
+  flight: FlightOffer;
 }
 
 export interface StopOption {
@@ -157,7 +176,9 @@ export interface SearchResponse {
   inbound: DirectionResult | null;
   trip: TripSummary | null;
   round_trip_splits: RoundTripSplice[];
+  price_hints: PriceHint[];
   meta: {
+    prices_checked_at?: string | null;
     inventory_source: string;
     waypoint_source: string;
     on_time_source: string;
@@ -187,6 +208,20 @@ export interface CheckoutResult {
   message: string;
 }
 
+/** A cached fare seen on another site that beats our live price: a lead, not bookable. */
+export interface PriceHint {
+  route: string;
+  label: string;
+  price: number;
+  currency: string;
+  live_price: number | null;
+  airline: string | null;
+  departs_on: string | null;
+  returns_on: string | null;
+  source: string;
+  url: string | null;
+}
+
 export interface SearchParams {
   origin: string;
   destination: string;
@@ -197,6 +232,8 @@ export interface SearchParams {
   nationality?: string;
   /** Stop lengths to search: 0 same day, 1 next day. Omitted = both. */
   stop_nights?: number[];
+  /** Price every ticket with one checked bag per traveller. */
+  checked_bag?: boolean;
 }
 
 export interface BookingLink {

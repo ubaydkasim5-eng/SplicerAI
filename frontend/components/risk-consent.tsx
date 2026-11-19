@@ -34,7 +34,7 @@ export function RiskConsent({
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--lime))]"
+        className="mt-0.5 h-4 w-4 shrink-0 accent-[hsl(var(--brand))]"
       />
       <span>
         <span className={cn("font-semibold", dark ? "text-white" : "text-foreground")}>I understand the risk. </span>

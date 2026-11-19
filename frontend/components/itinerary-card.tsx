@@ -64,7 +64,7 @@ export function ItineraryCard({
     <article
       className={cn(
         "rise overflow-hidden rounded-3xl border bg-card shadow-lift transition-shadow hover:shadow-float",
-        best && "ring-2 ring-lime ring-offset-2 ring-offset-background",
+        best && "ring-2 ring-brand ring-offset-2 ring-offset-background",
       )}
       style={{ animationDelay: `${delay}ms` }}
     >
@@ -77,11 +77,17 @@ export function ItineraryCard({
             </h3>
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">{it.stop_label}</span>
             {best && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-lime px-2.5 py-0.5 text-xs font-semibold text-ink">
+              <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-xs font-semibold text-ink">
                 <Sparkles className="h-3 w-3" aria-hidden /> Best saving
               </span>
             )}
-            <RiskBadge level={it.risk.level} score={it.risk.score} className="sm:ml-auto" />
+            <RiskBadge
+              level={it.risk.level}
+              score={it.risk.score}
+              miss={it.risk.miss_chance}
+              history={it.risk.history}
+              className="sm:ml-auto"
+            />
           </div>
 
           <FlightRow flight={leg1} label="Ticket 1" />
@@ -158,10 +164,10 @@ export function ItineraryCard({
               {it.trip ? "Whole trip saves" : "You save"}
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="font-display text-4xl font-bold tracking-tight text-lime">
+              <span className="font-display text-4xl font-bold tracking-tight text-brand">
                 {money(it.net_savings, it.currency)}
               </span>
-              <span className="font-mono text-sm text-lime/80">−{it.savings_pct}%</span>
+              <span className="font-mono text-sm text-brand/80">−{it.savings_pct}%</span>
             </div>
           </div>
           {it.trip ? (

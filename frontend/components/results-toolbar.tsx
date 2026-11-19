@@ -173,11 +173,11 @@ export function ResultsToolbar({
               )}
             >
               <span className="block text-xs font-semibold sm:text-sm">{t.label}</span>
-              <span className={cn("block font-mono text-base font-bold tabular-nums sm:text-lg", on && "text-lime")}>
+              <span className={cn("block font-mono text-base font-bold tabular-nums sm:text-lg", on && "text-brand")}>
                 {money(t.f.price, t.f.currency)}
               </span>
               <span className={cn("block text-[11px]", on ? "text-white/60" : "text-muted-foreground")}>{t.sub}</span>
-              {on && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-lime" />}
+              {on && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-brand" />}
             </button>
           );
         })}
@@ -195,7 +195,7 @@ export function ResultsToolbar({
         >
           <SlidersHorizontal className="h-4 w-4" aria-hidden />
           Filters
-          {active > 0 && <span className="rounded-full bg-lime px-1.5 font-mono text-[11px] text-ink">{active}</span>}
+          {active > 0 && <span className="rounded-full bg-brand px-1.5 font-mono text-[11px] text-ink">{active}</span>}
         </button>
         <label className="inline-flex items-center gap-2 rounded-xl border bg-card px-3 py-2 text-sm">
           <ArrowDownUp className="h-4 w-4 text-muted-foreground" aria-hidden />

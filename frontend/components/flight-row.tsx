@@ -1,7 +1,31 @@
-import { Plane } from "lucide-react";
-import { AirlineLogos, carrierLabel } from "@/components/airline-logo";
+import { AlertTriangle, Luggage, Plane } from "lucide-react";
+import { AirlineLogos } from "@/components/airline-logo";
+import { carrierLabel } from "@/lib/carriers";
 import { cn, duration, localTime } from "@/lib/utils";
 import type { FlightOffer } from "@/lib/types";
+
+const BAG_TEXT: Record<string, string> = {
+  reported_included: "Bag included",
+  estimated: "Bag fee in price (est.)",
+  unknown: "Bag fee not in price",
+};
+
+function BagNote({ flight }: { flight: FlightOffer }) {
+  let text: string | null = null;
+  if (flight.bag_pricing) text = BAG_TEXT[flight.bag_pricing] ?? null;
+  else if (flight.checked_bags != null) text = flight.checked_bags > 0 ? `${flight.checked_bags} bag included` : "No checked bag";
+  if (!text) return null;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-0.5",
+        flight.bag_pricing === "unknown" && "font-medium text-risk-medium",
+      )}
+    >
+      <Luggage className="h-3 w-3" aria-hidden /> {text}
+    </span>
+  );
+}
 
 export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label?: string; muted?: boolean }) {
   const dep = localTime(flight.departs_local);
@@ -12,13 +36,22 @@ export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label
         <AirlineLogos flight={flight} />
         <div className="min-w-0 leading-tight">
           <div className="truncate text-sm font-semibold">{carrierLabel(flight)}</div>
-          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
             {label && (
-              <span className="rounded bg-ink px-1.5 py-px font-mono text-[10px] font-semibold uppercase tracking-wide text-lime">
+              <span className="rounded bg-ink px-1.5 py-px font-mono text-[10px] font-semibold uppercase tracking-wide text-brand">
                 {label}
               </span>
             )}
             <span className="font-mono">{flight.flight_number}</span>
+            <BagNote flight={flight} />
+            {flight.price_verified === false && (
+              <span
+                className="inline-flex items-center gap-0.5 font-medium text-risk-medium"
+                title="The price source couldn't confirm this fare. Check it on the booking site."
+              >
+                <AlertTriangle className="h-3 w-3" aria-hidden /> Price unconfirmed
+              </span>
+            )}
           </div>
         </div>
       </div>

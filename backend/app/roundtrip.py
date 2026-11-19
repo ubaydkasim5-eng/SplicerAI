@@ -124,6 +124,7 @@ def combined_risk(out: RiskAssessment, back: RiskAssessment) -> RiskAssessment:
     return RiskAssessment(
         level=worst.level, score=worst.score, buffer_minutes=min(out.buffer_minutes, back.buffer_minutes),
         on_time_rate=worst.on_time_rate,
+        miss_chance=worst.miss_chance, history=worst.history,
         reasons=[f"Going out: {r}" for r in out.reasons] + [f"Coming back: {r}" for r in back.reasons],
     )
 

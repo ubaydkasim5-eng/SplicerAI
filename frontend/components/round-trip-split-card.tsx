@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { CalendarClock, ChevronDown, Clock, ExternalLink, Luggage, Repeat2 } from "lucide-react";
 import { FlightRow } from "@/components/flight-row";
-import { carriersOf } from "@/components/airline-logo";
+import { carriersOf } from "@/lib/carriers";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { RiskBadge } from "@/components/risk-badge";
 import { RiskConsent } from "@/components/risk-consent";
@@ -72,7 +72,7 @@ function Links({ title, links }: { title: string; links: BookingLink[] }) {
             href={l.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-lime"
+            className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-xs font-semibold text-ink hover:bg-brand"
           >
             {l.provider_name} <ExternalLink className="h-3 w-3" aria-hidden />
           </a>
@@ -113,7 +113,7 @@ export function RoundTripSplitCard({ split: s, best, passengers }: { split: Roun
     <article
       className={cn(
         "rise overflow-hidden rounded-3xl border bg-card shadow-lift",
-        best && "ring-2 ring-lime ring-offset-2 ring-offset-background",
+        best && "ring-2 ring-brand ring-offset-2 ring-offset-background",
       )}
     >
       <div className="grid lg:grid-cols-[1fr_19rem]">
@@ -126,7 +126,13 @@ export function RoundTripSplitCard({ split: s, best, passengers }: { split: Roun
             <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">
               <Repeat2 className="h-3 w-3" aria-hidden /> 2 round-trip tickets
             </span>
-            <RiskBadge level={s.risk.level} score={s.risk.score} className="sm:ml-auto" />
+            <RiskBadge
+              level={s.risk.level}
+              score={s.risk.score}
+              miss={s.risk.miss_chance}
+              history={s.risk.history}
+              className="sm:ml-auto"
+            />
           </div>
 
           {s.date_changes.length > 0 ? (
@@ -193,8 +199,8 @@ export function RoundTripSplitCard({ split: s, best, passengers }: { split: Roun
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-white/60">Whole trip saves</div>
             <div className="flex items-baseline gap-2">
-              <span className="font-display text-4xl font-bold tracking-tight text-lime">{money(s.savings, s.currency)}</span>
-              <span className="font-mono text-sm text-lime/80">−{s.savings_pct}%</span>
+              <span className="font-display text-4xl font-bold tracking-tight text-brand">{money(s.savings, s.currency)}</span>
+              <span className="font-mono text-sm text-brand/80">−{s.savings_pct}%</span>
             </div>
           </div>
           <dl className="space-y-1.5 text-sm">

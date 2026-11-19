@@ -47,6 +47,8 @@ class Settings:
     database_url: Optional[str] = None
     stripe_secret_key: Optional[str] = None
     ignav_api_key: Optional[str] = None
+    travelpayouts_token: Optional[str] = None     # free Data API: cached fares used as leads
+    travelpayouts_marker: Optional[str] = None    # affiliate id appended to Aviasales links
     airlabs_api_key: Optional[str] = None
     flight_provider: str = "auto"           # auto | duffel | ignav | mock
     store_path: str = ":memory:"            # SQLite: fare memory, route map, telemetry
@@ -71,7 +73,7 @@ class Settings:
     hub_min_pax_m: float = 30.0             # "major hub": measured traffic of at least this (million pax / year)
     hub_detour_decay: float = 0.40          # long-haul connections tolerate detours: much gentler than detour_decay
     rt_split_hubs: int = 3                  # return searches: gateway hubs tried for round-trip splits
-    rt_split_fares: int = 5                 # cheapest home <-> hub round trips matched per hub
+    rt_split_fares: int = 15                # cheapest home <-> hub round trips matched per hub
     rt_split_results: int = 10              # round-trip splits shown (at most 3 per hub)
     prior_pool: int = 60                    # geometric candidates considered before trimming
     prior_traffic_weight: str = "linear"    # linear | log  (log stops big hubs crowding out small airports)
@@ -120,6 +122,8 @@ def get_settings() -> Settings:
         database_url=os.environ.get("DATABASE_URL") or None,
         stripe_secret_key=os.environ.get("STRIPE_SECRET_KEY") or None,
         ignav_api_key=os.environ.get("IGNAV_API_KEY") or None,
+        travelpayouts_token=os.environ.get("TRAVELPAYOUTS_TOKEN") or None,
+        travelpayouts_marker=os.environ.get("TRAVELPAYOUTS_MARKER") or None,
         airlabs_api_key=os.environ.get("AIRLABS_API_KEY") or None,
         flight_provider=os.environ.get("SPLICER_FLIGHT_PROVIDER", "auto").lower(),
         store_path=os.environ.get("SPLICER_STORE_PATH", "data/splicer.sqlite3"),

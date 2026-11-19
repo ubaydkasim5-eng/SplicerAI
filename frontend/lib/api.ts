@@ -22,6 +22,7 @@ export async function searchFlights(params: SearchParams): Promise<SearchOutcome
   if (!params.return_date) delete body.return_date;
   if (!params.nationality) delete body.nationality;
   if (!params.stop_nights?.length) delete body.stop_nights;
+  if (!params.checked_bag) delete body.checked_bag;
   try {
     const res = await fetch(`${BACKEND_URL}/api/search`, {
       method: "POST",

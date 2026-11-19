@@ -4,6 +4,7 @@ import { SearchBar } from "@/components/search-bar";
 import { DirectionResults } from "@/components/results";
 import { TripVerdict } from "@/components/trip-verdict";
 import { RiskNotice } from "@/components/risk-consent";
+import { PriceHints, PricesChecked } from "@/components/price-accuracy";
 import { RoundTripSplits } from "@/components/round-trip-split-card";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -35,6 +36,7 @@ function parse(sp: RawParams): SearchParams | null {
     passengers: Number.isFinite(pax) ? Math.min(9, Math.max(1, pax)) : 1,
     nationality: nat && /^[A-Z]{2}$/.test(nat) ? nat : undefined,
     stop_nights: stop.length ? stop : undefined,
+    checked_bag: first(sp.bag) === "1",
   };
 }
 
@@ -83,10 +85,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
       <div className={cn("hero-bg text-white", query ? "pb-28" : "pb-36 sm:pb-40")}>
         <nav className="container flex items-center justify-between py-5">
           <Link href="/" className="flex items-center gap-2 font-display text-xl font-bold tracking-tight">
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-lime text-ink">
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-brand text-ink">
               <Split className="h-4 w-4" aria-hidden />
             </span>
-            splicer<span className="text-lime">.ai</span>
+            splicer<span className="text-brand">.ai</span>
           </Link>
           <div className="flex items-center gap-4 text-sm text-white/70">
             {!query && (
@@ -106,15 +108,15 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
         <header className={cn("container", query ? "pt-2" : "pt-10 sm:pt-16")}>
           {query ? (
             <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-              Two tickets can cost <span className="text-lime">less than one.</span>
+              Two tickets can cost <span className="text-brand">less than one.</span>
             </h1>
           ) : (
             <div className="max-w-3xl">
               <p className="mb-5 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-xs font-medium text-white/80">
-                <span className="h-1.5 w-1.5 rounded-full bg-lime" /> Self-transfer fares, with the risk scored up front
+                <span className="h-1.5 w-1.5 rounded-full bg-brand" /> Self-transfer fares, with the risk scored up front
               </p>
               <h1 className="font-display text-5xl font-bold leading-[0.95] tracking-tight sm:text-7xl">
-                Two tickets can cost <span className="text-lime">less than one.</span>
+                Two tickets can cost <span className="text-brand">less than one.</span>
               </h1>
               <p className="mt-6 max-w-xl text-lg text-white/70">
                 We find the airport along your route where splitting the trip into two separate tickets beats the
@@ -149,7 +151,19 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
             {(outcome.data.round_trip_splits.length > 0 ||
               outcome.data.outbound.itineraries.length > 0 ||
               (outcome.data.inbound?.itineraries.length ?? 0) > 0) && <RiskNotice />}
-            {outcome.data.trip && <TripVerdict trip={outcome.data.trip} />}
+            <PricesChecked at={outcome.data.meta.prices_checked_at ?? null} bag={!!query.checked_bag} />
+            {outcome.data.trip && (
+              <TripVerdict
+                trip={outcome.data.trip}
+                oneWays={[
+                  { label: "Regular one-way out", r: outcome.data.outbound },
+                  { label: "Regular one-way back", r: outcome.data.inbound },
+                ].flatMap(({ label, r }) =>
+                  r?.baseline ? [{ label, flight: r.baseline, links: r.baseline_links ?? [] }] : [],
+                )}
+              />
+            )}
+            <PriceHints hints={outcome.data.price_hints ?? []} />
             {outcome.data.round_trip_splits.length > 0 && (
               <section aria-labelledby="rt-splits" className="space-y-4">
                 <div>
@@ -172,6 +186,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
               sandbox={sandbox}
               searchId={outcome.data.meta.search_id}
               roundTrip={!!outcome.data.trip}
+              showRegular={outcome.data.trip?.verdict === "split" && outcome.data.trip.best_outbound === "one_way"}
             />
             {outcome.data.inbound && (
               <DirectionResults
@@ -181,6 +196,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 sandbox={sandbox}
                 searchId={outcome.data.meta.search_id}
                 roundTrip={!!outcome.data.trip}
+                showRegular={outcome.data.trip?.verdict === "split" && outcome.data.trip.best_inbound === "one_way"}
               />
             )}
           </div>
@@ -207,7 +223,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                     <div className="mt-3 font-display text-lg font-semibold leading-tight">
                       {s.fromCity} to {s.toCity}
                     </div>
-                    <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground group-hover:text-lime">
+                    <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground group-hover:text-brand">
                       Search this route <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-1" aria-hidden />
                     </div>
                   </Link>
@@ -223,7 +239,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 {STEPS.map((s, i) => (
                   <li key={s.title} className="rounded-3xl border bg-card p-6 shadow-lift">
                     <div className="flex items-center justify-between">
-                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ink text-lime">
+                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ink text-brand">
                         <s.icon className="h-5 w-5" aria-hidden />
                       </span>
                       <span className="font-mono text-sm text-muted-foreground">0{i + 1}</span>

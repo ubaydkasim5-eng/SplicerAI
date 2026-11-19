@@ -475,3 +475,72 @@ def test_one_way_searches_do_not_run_round_trip_logic():
                         MockOnTimeProvider(), MockInsuranceProvider())
     res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
     assert res.trip is None and res.round_trip_splits == []
+
+
+# ---------------------------------------------------------------- price accuracy
+
+def _mock_engine(hints=None):
+    from app.providers.flights import MockFlightProvider
+    from app.waypoints import MockRouteGraph
+    return SplicerEngine(Settings(), InMemoryWaypointRepository(Settings(), graph=MockRouteGraph()),
+                         MockFlightProvider(), MockOnTimeProvider(), MockInsuranceProvider(), fx=FxRates(),
+                         hints=hints)
+
+
+def test_checked_bag_prices_every_ticket_with_a_bag():
+    eng = _mock_engine()
+    q = dict(origin="ORD", destination="FRA", departure_date=DAY, return_date=DAY + timedelta(days=14))
+    plain = asyncio.run(eng.search(SearchRequest(**q)))
+    bags = asyncio.run(eng.search(SearchRequest(**q, checked_bag=True)))
+    assert bags.outbound.baseline.price > plain.outbound.baseline.price
+    assert bags.outbound.baseline.bag_pricing == "estimated"
+    assert plain.outbound.baseline.bag_pricing is None
+    for it in bags.outbound.itineraries:
+        # A split pays the bag fee on both tickets, so it is priced that way too.
+        assert all(leg.bag_pricing == "estimated" for leg in it.legs)
+
+
+def test_response_says_when_prices_were_checked():
+    res = asyncio.run(_mock_engine().search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
+    assert res.meta.prices_checked_at is not None
+    assert datetime.now(timezone.utc) - res.meta.prices_checked_at < timedelta(minutes=5)
+
+
+def test_cached_hints_only_show_when_cheaper_than_live():
+    from app.models import PriceHint
+
+    class Hints:
+        def __init__(self, price):
+            self.price = price
+
+        async def cheapest(self, o, d, out, back, label):
+            return PriceHint(route=f"{o}-{d}", label=label, price=self.price, currency="USD", source="test")
+
+    q = SearchRequest(origin="ORD", destination="FRA", departure_date=DAY, return_date=DAY + timedelta(days=14))
+    cheap = asyncio.run(_mock_engine(Hints(1.0)).search(q))
+    assert cheap.price_hints and all(h.live_price and h.price < h.live_price for h in cheap.price_hints)
+    assert cheap.price_hints[0].label == "Whole trip, one ticket"
+    dear = asyncio.run(_mock_engine(Hints(99999.0)).search(q))
+    assert dear.price_hints == []
+    with_bag = asyncio.run(_mock_engine(Hints(1.0)).search(q.model_copy(update={"checked_bag": True})))
+    assert with_bag.price_hints == []      # cached fares don't include bags: not comparable
+
+
+def test_no_split_still_offers_the_regular_ticket_with_links_and_alternatives():
+    t0 = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+    def offer(n, price, stops, minutes):
+        return FlightOffer(id=f"o{n}", origin="JFK", destination="LAX", carrier_code="B6", carrier_name="JetBlue",
+                           flight_number=f"B6{n}", departs_at=t0 + timedelta(hours=n),
+                           arrives_at=t0 + timedelta(hours=n, minutes=minutes),
+                           departs_local="2030-01-01T06:00", arrives_local="2030-01-01T09:00",
+                           duration_minutes=minutes, stops=stops, price_cents=price)
+
+    alts = SplicerEngine._alternatives([offer(1, 15000, 1, 500), offer(2, 15500, 1, 600),
+                                        offer(3, 18000, 0, 380), offer(4, 30000, 0, 330)])
+    assert [a.tag for a in alts] == ["Cheapest nonstop", "Fastest", "Next cheapest"]
+    assert [a.flight.id for a in alts] == ["o3", "o4", "o2"]
+    assert SplicerEngine._alternatives([offer(1, 15000, 0, 380)]) == []
+
+    res = asyncio.run(_mock_engine().search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
+    assert res.outbound.baseline_links and res.outbound.baseline_links[0].provider_name == "Google Flights"

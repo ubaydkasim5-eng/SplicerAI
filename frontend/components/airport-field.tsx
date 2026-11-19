@@ -165,7 +165,7 @@ export function AirportField({
                   i === active && "bg-muted",
                 )}
               >
-                <span className="w-11 shrink-0 rounded-md bg-ink py-1 text-center font-mono text-xs font-semibold text-lime">
+                <span className="w-11 shrink-0 rounded-md bg-ink py-1 text-center font-mono text-xs font-semibold text-brand">
                   {a.iata}
                 </span>
                 <span className="min-w-0 flex-1">

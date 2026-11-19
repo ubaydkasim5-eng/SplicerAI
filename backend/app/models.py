@@ -18,6 +18,8 @@ class SearchRequest(BaseModel):
     # Stop lengths to search: 0 = same day, 1 = next day. None = both (recommended).
     stop_nights: Optional[List[int]] = None
     passengers: int = Field(1, ge=1, le=9)
+    # Price every ticket with one checked bag per traveller, so splits compare fairly.
+    checked_bag: bool = False
     # ISO-2 passport country; enables the visa screen at the split point.
     nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
@@ -105,6 +107,13 @@ class FlightOffer(BaseModel):
     checked_bags: Optional[int] = None   # included checked bags per passenger, when the source says
     via: List[str] = []                  # airports where this ticket connects, in order (empty = nonstop or unknown)
     carriers: List[Carrier] = []         # every marketing airline on the ticket, in flight order
+    # Bag pricing when a checked bag was requested: reported_included | estimated | unknown.
+    bag_pricing: Optional[str] = None
+    price_verified: Optional[bool] = None   # False: the source could not confirm this price
+    observed_at: Optional[datetime] = None  # when the source last saw this price
+    # Last segment of a ticket with stops: the flight that actually lands at a connection.
+    final_flight: Optional[str] = None
+    final_departs_local: Optional[str] = None
 
     @computed_field
     @property
@@ -126,6 +135,8 @@ class RiskAssessment(BaseModel):
     buffer_minutes: int           # layover minus MCT
     on_time_rate: float           # historical on-time rate of the inbound leg
     reasons: List[str]
+    miss_chance: Optional[float] = None   # history-based chance of missing the connection
+    history: Optional[str] = None         # what that chance is based on, in plain words
 
 
 # ---------- Module E: output ----------
@@ -273,12 +284,20 @@ class StopOption(BaseModel):
     currency: str
 
 
+class RegularOption(BaseModel):
+    """Another plain single ticket worth knowing about: the nonstop, the fastest..."""
+    tag: str                    # "Cheapest nonstop" | "Fastest" | "Next cheapest"
+    flight: FlightOffer
+
+
 class DirectionResult(BaseModel):
     origin: AirportOut
     destination: AirportOut
     date: date
     distance_km: float
     baseline: Optional[FlightOffer] = None
+    baseline_links: List["BookingLink"] = []        # where to buy the regular ticket
+    alternatives: List[RegularOption] = []          # other regular tickets from the same search
     waypoints_considered: List[WaypointOut]
     combinations_evaluated: int
     itineraries: List[Itinerary]
@@ -295,6 +314,7 @@ class SearchMeta(BaseModel):
     fx_source: str = "n/a"
     fare_memory_observations: int = 0
     search_id: Optional[str] = None
+    prices_checked_at: Optional[datetime] = None   # oldest price shown in this response
 
 
 class SearchResponse(BaseModel):
@@ -303,7 +323,22 @@ class SearchResponse(BaseModel):
     inbound: Optional[DirectionResult] = None
     trip: Optional[TripSummary] = None
     round_trip_splits: List[RoundTripSplice] = []
+    price_hints: List["PriceHint"] = []
     meta: SearchMeta
+
+
+class PriceHint(BaseModel):
+    """A cached fare seen elsewhere that beats our live price: a lead, not a bookable offer."""
+    route: str                  # "DFW ⇄ DXB"
+    label: str                  # "Whole trip" | "Ticket A to Dubai"
+    price: float
+    currency: str
+    live_price: Optional[float] = None
+    airline: Optional[str] = None
+    departs_on: Optional[date] = None
+    returns_on: Optional[date] = None
+    source: str
+    url: Optional[str] = None
 
 
 # ---------- Module F: checkout ----------

@@ -24,7 +24,10 @@ from .models import (
     UnlockRequest,
     UnlockResult,
 )
-from .providers.flights import DuffelFlightProvider, FlightProvider, IgnavFlightProvider, MockFlightProvider
+from .providers.flights import (DuffelFlightProvider, FlightProvider, IgnavFlightProvider, MockFlightProvider,
+                               ProviderUnavailable)
+from .providers.hints import TravelpayoutsHints
+from .ontime import HistoricalOnTimeProvider
 from .providers.services import (
     DefaultOnTimeProvider,
     MockInsuranceProvider,
@@ -81,12 +84,16 @@ def build_services(settings: Settings) -> dict:
         StripePaymentGateway(settings.stripe_secret_key) if settings.stripe_secret_key else MockPaymentGateway()
     )
     insurance = MockInsuranceProvider()
-    on_time = DefaultOnTimeProvider() if live else MockOnTimeProvider()
+    on_time = HistoricalOnTimeProvider(airports=airports) if live else MockOnTimeProvider()
+    if live:
+        on_time.table.load()     # ~1 s: keep it off the first search
     queue = BookingQueue(settings.booking_workers, settings.booking_timeout_seconds, settings.booking_max_attempts)
     engine = SplicerEngine(
         settings, waypoints, flights, on_time, insurance,
         fare_memory=fare_memory if live else None, route_map=route_map if live else None,
         fx=fx, visa=VisaChecker(), telemetry=telemetry,
+        hints=TravelpayoutsHints(settings.travelpayouts_token, settings.travelpayouts_marker)
+        if settings.travelpayouts_token and live else None,
     )
     return {
         "flights": flights,
@@ -134,6 +141,8 @@ async def _run_search(req: SearchRequest, svc: dict) -> SearchResponse:
         return await svc["engine"].search(req)
     except UnknownAirport as e:
         raise HTTPException(status_code=422, detail=f"Unknown airport code: {e.args[0]}")
+    except ProviderUnavailable as e:
+        raise HTTPException(status_code=503, detail=f"Live prices are unavailable: {e.args[0]}")
 
 
 @app.get("/health")
@@ -210,6 +219,7 @@ async def search_get(
     stopover_mode: bool = False,
     passengers: int = 1,
     nationality: Optional[str] = None,
+    checked_bag: bool = False,
     stop: Optional[str] = Query(None, description="any, or stop lengths: 0 same day, 1 next day, 2, 3; e.g. 1,2"),
     svc: dict = Depends(services),
 ):
@@ -222,6 +232,7 @@ async def search_get(
             stopover_mode=stopover_mode,
             passengers=passengers,
             nationality=nationality,
+            checked_bag=checked_bag,
             stop_nights=stop,
         )
     except ValidationError as e:

@@ -54,7 +54,7 @@ export function RouteArc({
       <path
         d={`M${P0.x} ${P0.y} Q${P1.x} ${P1.y} ${P2.x} ${P2.y}`}
         fill="none"
-        stroke="hsl(var(--lime))"
+        stroke="hsl(var(--brand))"
         strokeWidth="2"
         strokeLinecap="round"
         className="dash-fly"
@@ -67,8 +67,8 @@ export function RouteArc({
         ))}
       {best && (
         <g>
-          <circle cx={best.x} cy={best.y} r="11" fill="hsl(var(--lime))" fillOpacity="0.25" />
-          <circle cx={best.x} cy={best.y} r="5.5" fill="hsl(var(--lime))" />
+          <circle cx={best.x} cy={best.y} r="11" fill="hsl(var(--brand))" fillOpacity="0.25" />
+          <circle cx={best.x} cy={best.y} r="5.5" fill="hsl(var(--brand))" />
           <text
             x={best.x}
             y={best.y + 28}

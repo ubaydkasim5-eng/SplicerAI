@@ -34,6 +34,7 @@ export function SearchBar({
   const [passengers, setPassengers] = useState(initial.passengers ?? 1);
   const [stop, setStop] = useState(initial.stop_nights?.length === 1 ? String(initial.stop_nights[0]) : "any");
   const [nationality, setNationality] = useState(initial.nationality ?? "");
+  const [bag, setBag] = useState(!!initial.checked_bag);
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
@@ -56,6 +57,7 @@ export function SearchBar({
     if (returning) qs.set("return_date", returning);
     if (stop !== "any") qs.set("stop", stop);
     if (nationality) qs.set("nationality", nationality);
+    if (bag) qs.set("bag", "1");
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
@@ -84,7 +86,7 @@ export function SearchBar({
             type="button"
             onClick={swap}
             aria-label="Swap origin and destination"
-            className="absolute left-1/2 top-1/2 z-10 grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-card shadow-sm transition-transform hover:rotate-180 hover:bg-ink hover:text-lime"
+            className="absolute left-1/2 top-1/2 z-10 grid h-9 w-9 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border bg-card shadow-sm transition-transform hover:rotate-180 hover:bg-ink hover:text-brand"
           >
             <ArrowLeftRight className="h-4 w-4" aria-hidden />
           </button>
@@ -124,7 +126,7 @@ export function SearchBar({
       </div>
 
       <div className="mt-2 grid gap-2 lg:grid-cols-[auto_1fr_auto] lg:items-stretch">
-        <div className="grid grid-cols-[auto_1fr] gap-2">
+        <div className="grid grid-cols-[auto_1fr] gap-2 sm:grid-cols-[auto_auto_1fr]">
           <div className="field">
             <span className="field-label" id="pax-label">
               Travellers
@@ -171,6 +173,31 @@ export function SearchBar({
               ))}
             </select>
           </div>
+          <div className="field col-span-2 sm:col-span-1">
+            <span className="field-label" id="bag-label">
+              Checked bag
+            </span>
+            <div className="mt-1 flex gap-1" role="radiogroup" aria-labelledby="bag-label">
+              {[
+                { on: false, label: "None" },
+                { on: true, label: "1 each" },
+              ].map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  role="radio"
+                  aria-checked={bag === c.on}
+                  onClick={() => setBag(c.on)}
+                  className={cn(
+                    "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
+                    bag === c.on ? "bg-ink text-brand" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <fieldset className="field min-w-0">
@@ -188,7 +215,7 @@ export function SearchBar({
                 onClick={() => setStop(c.value)}
                 className={cn(
                   "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
-                  stop === c.value ? "bg-ink text-lime" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  stop === c.value ? "bg-ink text-brand" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {c.label}

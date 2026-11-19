@@ -1,10 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, XCircle } from "lucide-react";
 import { DirectCard, ItineraryCard } from "@/components/itinerary-card";
 import { RouteArc } from "@/components/route-arc";
-import { carriersOf } from "@/components/airline-logo";
+import { RegularTicketCard } from "@/components/regular-ticket";
+import { carriersOf } from "@/lib/carriers";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { cn, localTime, money } from "@/lib/utils";
 import type { Airport, Carrier, DirectionResult, Itinerary } from "@/lib/types";
@@ -36,6 +37,7 @@ export function DirectionResults({
   sandbox,
   searchId,
   roundTrip = false,
+  showRegular = true,
 }: {
   title: string;
   result: DirectionResult;
@@ -44,6 +46,8 @@ export function DirectionResults({
   searchId?: string | null;
   /** Part of a return search: savings are whole-trip figures. */
   roundTrip?: boolean;
+  /** Return searches: whether this direction's regular ticket is part of the best trip. */
+  showRegular?: boolean;
 }) {
   const { origin, destination, baseline, waypoints_considered: waypoints } = result;
   const priced = waypoints.filter((w) => w.priced).length;
@@ -77,12 +81,37 @@ export function DirectionResults({
     [result.combinations_evaluated.toLocaleString("en-US"), "pairings checked"],
   ];
 
+  const noSplit = !!baseline && result.itineraries.length === 0;
+  const checked = waypoints.filter((w) => w.priced).map((w) => `${w.airport.city} (${w.airport.iata})`);
+  const when = localTime(`${result.date}T`).date;
+
+  if (noSplit && roundTrip) {
+    // The whole-trip box above already says what to buy; only repeat this ticket if it's part of the answer.
+    if (!showRegular) return null;
+    return (
+      <section className="space-y-3">
+        <h2 className="font-display text-2xl font-bold tracking-tight">
+          {title} · {origin.city} → {destination.city}
+        </h2>
+        <RegularTicketCard
+          flight={baseline}
+          links={result.baseline_links ?? []}
+          alternatives={result.alternatives ?? []}
+          title={`Book a regular one-way ${title === "Outbound" ? "out" : "back"}`}
+          banner={`No splice found ${title === "Outbound" ? "on the way out" : "on the way back"}`}
+          reason={`No split this way makes the whole trip cheaper, so the plain ticket on ${when} is the best part of the deal.`}
+          checked={checked}
+        />
+      </section>
+    );
+  }
+
   return (
     <section className="space-y-4">
       <div className="hero-bg rise overflow-hidden rounded-[1.75rem] text-white shadow-float">
         <div className="grid gap-2 p-6 sm:p-8 lg:grid-cols-[1fr_1.1fr] lg:items-center">
           <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-lime">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-brand">
               {title} · {localTime(`${result.date}T`).date}
             </div>
             <h2 className="mt-2 flex flex-wrap items-center gap-x-3 font-display text-3xl font-bold tracking-tight sm:text-4xl">
@@ -91,7 +120,7 @@ export function DirectionResults({
             {best ? (
               <p className="mt-4 text-white/70">
                 Best split saves{" "}
-                <span className="font-display text-2xl font-bold text-lime">{money(best.net_savings, best.currency)}</span>{" "}
+                <span className="font-display text-2xl font-bold text-brand">{money(best.net_savings, best.currency)}</span>{" "}
                 {best.trip ? "on the whole trip " : ""}
                 <span className="whitespace-nowrap">
                   ({best.savings_pct}% under the {money(best.direct_price, best.currency)}{" "}
@@ -104,12 +133,13 @@ export function DirectionResults({
                 </span>
               </p>
             ) : (
-              <p className="mt-4 text-white/70">
+              <p className={cn("mt-4", noSplit ? "flex items-center gap-2 font-semibold text-red-300" : "text-white/70")}>
+                {noSplit && <XCircle className="h-5 w-5 shrink-0" aria-hidden />}
                 {!baseline
                   ? "No regular fare found for this date."
                   : roundTrip
                     ? "No split this way makes the whole trip cheaper."
-                    : "The single ticket is the best price for this date."}
+                    : "No splice found for this date. The regular ticket below is your best price."}
               </p>
             )}
           </div>
@@ -131,7 +161,19 @@ export function DirectionResults({
         </dl>
       </div>
 
-      {baseline ? (
+      {noSplit ? (
+        <RegularTicketCard
+          flight={baseline}
+          links={result.baseline_links ?? []}
+          alternatives={result.alternatives ?? []}
+          reason={
+            checked.length === 0
+              ? `This trip is too short or direct to split at another airport, so here is the cheapest regular ticket on ${when}.`
+              : `Splitting this trip into separate tickets wouldn't save you money on ${when}, so here is the cheapest regular ticket we found.`
+          }
+          checked={checked}
+        />
+      ) : baseline ? (
         <DirectCard flight={baseline} oneWayOnly={roundTrip} />
       ) : (
         <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
@@ -164,7 +206,7 @@ export function DirectionResults({
                   </span>
                 </span>
                 {t.save !== undefined && t.cur && (
-                  <span className={cn("block text-xs", on ? "text-lime" : "text-muted-foreground")}>
+                  <span className={cn("block text-xs", on ? "text-brand" : "text-muted-foreground")}>
                     save up to {money(t.save, t.cur)}
                   </span>
                 )}
@@ -174,19 +216,7 @@ export function DirectionResults({
         </div>
       )}
 
-      {baseline && result.itineraries.length === 0 && roundTrip && (
-        <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
-          No split in this direction makes the whole trip cheaper than buying it the regular way.
-        </p>
-      )}
 
-      {baseline && result.itineraries.length === 0 && !roundTrip && (
-        <p className="rounded-3xl border bg-card p-5 text-sm text-muted-foreground">
-          No cheaper self-transfer exists for this date
-          {waypoints.length > 0 ? ` through ${waypoints.map((w) => w.airport.iata).join(", ")}` : ""}. The single
-          ticket above is the best price.
-        </p>
-      )}
 
       {result.hidden_by_visa > 0 && (
         <p className="text-xs text-muted-foreground">
@@ -223,7 +253,7 @@ export function DirectionResults({
         <button
           type="button"
           onClick={() => setLimit((n) => n + PAGE)}
-          className="w-full rounded-2xl border bg-card py-3 text-sm font-semibold transition-colors hover:bg-ink hover:text-lime"
+          className="w-full rounded-2xl border bg-card py-3 text-sm font-semibold transition-colors hover:bg-ink hover:text-brand"
         >
           Show {Math.min(PAGE, sf.shown.length - limit)} more · {sf.shown.length - limit} left
         </button>

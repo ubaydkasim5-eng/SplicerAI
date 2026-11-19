@@ -170,7 +170,7 @@ class CheckoutService:
         except UnknownAirport as e:
             raise CheckoutValidationError(f"Unknown airport {e.args[0]}")
         layover = int((l2.departs_at - l1.arrives_at).total_seconds() // 60)
-        score = risk.assess(layover, mct, await self.on_time.on_time_rate(l1)).score
+        score = risk.assess(layover, mct, *(await self.on_time.history(l1))).score
         return self.insurance.quote_cents(fare_cents, score)
 
     async def _execute(self, req: CheckoutRequest, key: str) -> CheckoutResult:

@@ -4,31 +4,33 @@
 
 @layer base {
   :root {
-    /* Paper + ink, with one loud colour (lime) reserved for money saved and the main action. */
-    --background: 48 24% 96%;
-    --foreground: 228 40% 9%;
+    /* Plain and modern, in the style of the big flight sites: navy text, cool grey page,
+       white cards, one blue for actions and a lighter sky blue for highlights on dark. */
+    --background: 213 33% 96%;
+    --foreground: 211 85% 13%;
     --card: 0 0% 100%;
-    --card-foreground: 228 40% 9%;
-    --ink: 228 40% 9%;
-    --ink-soft: 228 30% 15%;
-    --lime: 76 92% 58%;
-    --primary: 228 40% 9%;
-    --primary-foreground: 48 24% 96%;
-    --secondary: 48 16% 91%;
-    --secondary-foreground: 228 40% 9%;
-    --muted: 48 16% 92%;
-    --muted-foreground: 228 10% 40%;
-    --accent: 76 92% 58%;
-    --accent-foreground: 228 40% 9%;
-    --destructive: 0 72% 45%;
+    --card-foreground: 211 85% 13%;
+    --ink: 211 85% 13%;
+    --ink-soft: 211 60% 20%;
+    --brand: 203 100% 66%;
+    --cta: 214 100% 45%;
+    --primary: 211 85% 13%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 213 30% 93%;
+    --secondary-foreground: 211 85% 13%;
+    --muted: 213 30% 94%;
+    --muted-foreground: 212 15% 40%;
+    --accent: 214 100% 45%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 70% 46%;
     --destructive-foreground: 0 0% 100%;
-    --border: 48 12% 86%;
-    --input: 48 12% 82%;
-    --ring: 228 40% 9%;
+    --border: 213 22% 87%;
+    --input: 213 22% 82%;
+    --ring: 214 100% 45%;
     --radius: 1rem;
-    --risk-low: 152 62% 28%;
-    --risk-medium: 32 92% 36%;
-    --risk-high: 0 72% 45%;
+    --risk-low: 152 60% 30%;
+    --risk-medium: 32 90% 38%;
+    --risk-high: 0 70% 46%;
   }
 
   * {
@@ -44,8 +46,8 @@
   }
 
   ::selection {
-    background: hsl(var(--lime));
-    color: hsl(var(--ink));
+    background: hsl(var(--cta));
+    color: white;
   }
 
   /* Native date inputs: keep the picker, lose the browser chrome. */
@@ -56,22 +58,22 @@
 }
 
 @layer components {
-  /* Night-sky hero: lime glow, faint flight-chart grid. */
+  /* Plain navy header with a faint flight-chart grid. */
   .hero-bg {
     background-color: hsl(var(--ink));
     background-image:
-      radial-gradient(60rem 28rem at 85% -10%, hsl(var(--lime) / 0.22), transparent 60%),
-      radial-gradient(40rem 24rem at -10% 110%, hsl(200 90% 55% / 0.16), transparent 60%),
-      linear-gradient(hsl(0 0% 100% / 0.045) 1px, transparent 1px),
-      linear-gradient(90deg, hsl(0 0% 100% / 0.045) 1px, transparent 1px);
-    background-size: auto, auto, 56px 56px, 56px 56px;
+      radial-gradient(50rem 24rem at 90% -20%, hsl(var(--cta) / 0.35), transparent 60%),
+      linear-gradient(hsl(0 0% 100% / 0.035) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(0 0% 100% / 0.035) 1px, transparent 1px);
+    background-size: auto, 56px 56px, 56px 56px;
   }
+
 
   .field {
     @apply rounded-2xl border bg-background/70 px-4 py-2.5 transition-shadow;
   }
   .field:focus-within {
-    @apply border-foreground bg-card shadow-[0_0_0_3px_hsl(var(--lime)/0.55)];
+    @apply border-foreground bg-card shadow-[0_0_0_3px_hsl(var(--cta)/0.3)];
   }
   .field-label {
     @apply block text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground;
