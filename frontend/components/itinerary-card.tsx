@@ -77,20 +77,15 @@ export function ItineraryCard({
               <span className="font-mono text-sm font-medium text-muted-foreground">{it.waypoint.iata}</span>
             </h3>
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">{it.stop_label}</span>
-            {it.convenience && <ConvenienceBadge c={it.convenience} />}
             {best && (
               <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-xs font-semibold text-ink">
                 <Sparkles className="h-3 w-3" aria-hidden /> Best saving
               </span>
             )}
-            <RiskBadge
-              level={it.risk.level}
-              grade={it.risk.grade}
-              score={it.risk.score}
-              miss={it.risk.miss_chance}
-              history={it.risk.history}
-              className="sm:ml-auto"
-            />
+            <div className="flex flex-wrap gap-2 sm:ml-auto">
+              <RiskBadge risk={it.risk} />
+              {it.convenience && <ConvenienceBadge c={it.convenience} />}
+            </div>
           </div>
 
           <FlightRow flight={leg1} label="Ticket 1" />
@@ -129,7 +124,7 @@ export function ItineraryCard({
               <div className="mt-3 grid gap-3 rounded-2xl bg-muted/60 p-4 text-xs sm:grid-cols-2">
                 <div>
                   <div className="mb-1 font-semibold">
-                    {it.risk.grade ? `Why grade ${it.risk.grade}` : "Why this risk score"}
+                    Why safety is {it.risk.safety.toFixed(1)}/10
                   </div>
                   <ul className="space-y-1 text-muted-foreground">
                     {it.risk.reasons.map((r) => (
@@ -174,7 +169,7 @@ export function ItineraryCard({
                 {it.convenience && (
                   <div className="sm:col-span-2">
                     <div className="mb-1 font-semibold">
-                      How easy: {it.convenience.label} ({it.convenience.score}/100)
+                      Why ease is {it.convenience.ease.toFixed(1)}/10 ({it.convenience.label})
                       {it.convenience.saving_per_extra_hour != null && (
                         <span className="font-normal text-muted-foreground">
                           {" "}
@@ -186,7 +181,7 @@ export function ItineraryCard({
                       {it.convenience.factors.map((f) => (
                         <li key={f.label} className="flex justify-between gap-3">
                           <span>{f.label}</span>
-                          <span className="tabular-nums">−{f.points}</span>
+                          <span className="tabular-nums">−{(f.points / 10).toFixed(1)}</span>
                         </li>
                       ))}
                     </ul>

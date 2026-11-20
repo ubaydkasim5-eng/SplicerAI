@@ -73,7 +73,14 @@ export interface RiskAssessment {
   recovery_options?: number | null;
   /** Weather or season note for the connection day. */
   weather?: string | null;
+  /** What travellers see: safety out of 10, its colour and words (backend app/scores.py). */
+  safety: number;
+  safety_tone: Tone;
+  safety_label: string;
 }
+
+/** Colour band for a 0-10 rating: green best, red worst. */
+export type Tone = "green" | "lime" | "amber" | "red";
 
 export interface TransferStep {
   label: string;
@@ -116,6 +123,9 @@ export interface ConvenienceScore {
   saving_per_extra_hour: number | null;
   factors: { label: string; points: number }[];
   model: string;
+  /** Out of 10, and its colour band. */
+  ease: number;
+  ease_tone: Tone;
 }
 
 export interface TripContext {

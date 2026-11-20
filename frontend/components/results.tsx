@@ -4,12 +4,21 @@ import { useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, ShieldCheck, XCircle } from "lucide-react";
 import { ItineraryCard } from "@/components/itinerary-card";
 import { RouteArc } from "@/components/route-arc";
+import { ScorePill } from "@/components/score-pill";
 import { FlightRow } from "@/components/flight-row";
 import { BookButtons, RegularTicketCard } from "@/components/regular-ticket";
 import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { cn, duration, localTime, money, stay } from "@/lib/utils";
-import type { Airport, BookingLink, DirectionResult, FlightOffer, Itinerary, RiskAssessment } from "@/lib/types";
+import type {
+  Airport,
+  BookingLink,
+  ConvenienceScore,
+  DirectionResult,
+  FlightOffer,
+  Itinerary,
+  RiskAssessment,
+} from "@/lib/types";
 
 const PAGE = 8;
 
@@ -60,14 +69,14 @@ function splitKind(it: Itinerary) {
   return it.layover_minutes < QUICK_MINUTES ? "Quick-connection split" : "Same-day split";
 }
 
-const GRADE_TEXT = { A: "Very likely to work", B: "Likely to work", C: "Some risk", D: "Risky" } as const;
-
+/** Compact safety rating for list rows: "Safety 8.6", coloured green to red. */
 export function RiskTag({ risk }: { risk: RiskAssessment }) {
-  const tone = risk.level === "low" ? "good" : risk.level === "medium" ? "warn" : "bad";
-  const text = risk.grade
-    ? `Grade ${risk.grade} · ${GRADE_TEXT[risk.grade]}`
-    : `${risk.level[0].toUpperCase()}${risk.level.slice(1)} risk`;
-  return <Tag tone={tone}>{text}</Tag>;
+  return <ScorePill compact name="Safety" value={risk.safety} tone={risk.safety_tone} label={risk.safety_label} />;
+}
+
+/** Compact ease rating for list rows. */
+export function EaseTag({ c }: { c: ConvenienceScore }) {
+  return <ScorePill compact name="Ease" value={c.ease} tone={c.ease_tone} label={c.label} />;
 }
 
 function facets(r: Row): Facets {
@@ -91,7 +100,7 @@ function facets(r: Row): Facets {
     price: it.spliced_price,
     currency: it.currency,
     minutes: it.total_duration_minutes,
-    safety: it.risk.score,
+    safety: it.risk.safety * 10,
     departs: it.legs[0].departs_local,
     arrives: it.legs[it.legs.length - 1].arrives_local,
     airlines: airlinesOf(it.legs),
@@ -253,6 +262,7 @@ export function DirectionResults({
                     <>
                       {best?.id === r.it.id && <Tag tone="info">Biggest saving</Tag>}
                       <RiskTag risk={r.it.risk} />
+                      {r.it.convenience && <EaseTag c={r.it.convenience} />}
                       {splitKind(r.it) === "Quick-connection split" && <Tag tone="warn">Quick connection</Tag>}
                     </>
                   }

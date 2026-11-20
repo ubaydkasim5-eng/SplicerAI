@@ -239,3 +239,25 @@ def test_api_watches_trip_kit_rating(monkeypatch):
         rated = client.post(f"/api/trips/{out['trip_id']}/rating", json={"rating": 4}).json()
         assert rated["stop_rating"] == 4 and rated["stopover"]
         assert client.post(f"/api/trips/{out['trip_id']}/rating", json={"rating": 9}).status_code == 422
+
+
+# ------------------------------------------------------------------ 0-10 ratings
+
+def test_safety_out_of_ten_matches_grades_and_colours():
+    from app import risk, scores
+    for i in range(0, 1001):
+        chance = i / 1000
+        grade = risk.grade_for(chance)
+        s = scores.safety(chance, None, 0, grade)
+        tone = scores.safety_band(s)[0]
+        assert tone == {"A": "green", "B": "lime", "C": "amber", "D": "red"}[grade], (chance, s, grade)
+    assert scores.safety(0.99, None, 0, "D") == 4.9              # tight connection forced to D: shown red
+    assert scores.safety(None, None, 82) == 8.2                   # older heuristic path
+
+
+def test_search_results_carry_ratings():
+    res = asyncio.run(engine().search(SearchRequest(origin="SEA", destination="MIA", departure_date=DAY)))
+    it = res.outbound.itineraries[0]
+    d = it.model_dump()
+    assert 0 <= d["risk"]["safety"] <= 10 and d["risk"]["safety_tone"] in ("green", "lime", "amber", "red")
+    assert d["convenience"]["ease"] == round(it.convenience.score / 10, 1) and d["convenience"]["ease_tone"]

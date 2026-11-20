@@ -237,13 +237,7 @@ export function RoundTripSplitCard({ split: s, best, passengers }: { split: Roun
             <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">
               <Repeat2 className="h-3 w-3" aria-hidden /> 2 round-trip tickets
             </span>
-            <RiskBadge
-              level={s.risk.level}
-              score={s.risk.score}
-              miss={s.risk.miss_chance}
-              history={s.risk.history}
-              className="sm:ml-auto"
-            />
+            <RiskBadge risk={s.risk} className="sm:ml-auto" />
           </div>
 
           {s.date_changes.length > 0 ? (

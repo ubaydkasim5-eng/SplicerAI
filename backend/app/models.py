@@ -147,6 +147,25 @@ class RiskAssessment(BaseModel):
     weather: Optional[str] = None                 # weather / season note for the connection day
     factors: Dict[str, float] = {}                # each failure chance, for the prediction log
 
+    # What travellers see: safety out of 10 with a colour and words (app/scores.py).
+    @computed_field
+    @property
+    def safety(self) -> float:
+        from .scores import safety
+        return safety(self.completion_chance, self.miss_chance, self.score, self.grade)
+
+    @computed_field
+    @property
+    def safety_tone(self) -> str:                 # green | lime | amber | red
+        from .scores import safety_band
+        return safety_band(self.safety)[0]
+
+    @computed_field
+    @property
+    def safety_label(self) -> str:
+        from .scores import safety_band
+        return safety_band(self.safety)[1]
+
 
 class TransferStep(BaseModel):
     label: str
@@ -233,6 +252,17 @@ class ConvenienceScore(BaseModel):
     saving_per_extra_hour: Optional[float] = None   # net savings / extra hours, when 30+ min extra
     factors: List[ConvenienceFactor] = []
     model: str = "convenience-v1"
+
+    @computed_field
+    @property
+    def ease(self) -> float:                      # out of 10
+        return round(self.score / 10, 1)
+
+    @computed_field
+    @property
+    def ease_tone(self) -> str:                   # green | lime | amber | red
+        from .scores import ease_band
+        return ease_band(self.ease)[0]
 
 
 class TripContext(BaseModel):

@@ -26,6 +26,13 @@ const OUTCOME_CHOICES: { value: TripOutcome; label: string }[] = [
   { value: "other", label: "Something else happened" },
 ];
 
+const GRADE_WORDS: Record<string, string> = {
+  A: "very likely to work",
+  B: "likely to work",
+  C: "some risk",
+  D: "risky",
+};
+
 function clock(ts: number) {
   return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
@@ -95,7 +102,7 @@ export default function TripPage() {
         </h1>
         <p className="text-sm text-muted-foreground">
           Ticket 1 {l1.flight_number} lands {when(l1.arrives_at)} · Ticket 2 {l2.flight_number} leaves {when(l2.departs_at)}
-          {trip.grade ? ` · Grade ${trip.grade}` : ""}
+          {trip.grade ? ` · Safety: ${GRADE_WORDS[trip.grade] ?? trip.grade}` : ""}
         </p>
       </header>
 
@@ -220,7 +227,7 @@ export default function TripPage() {
         </div>
         <p className="text-sm text-muted-foreground">
           Tap each step as you finish it. Your times show other travellers how long this transfer really takes, and
-          keep everyone&apos;s risk grades honest.
+          keep everyone&apos;s safety scores honest.
         </p>
         <ol className="space-y-2">
           {trip.steps.map((s) => (
