@@ -1,11 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, Plane } from "lucide-react";
 import { AirlineLogo } from "@/components/airline-logo";
 import { carriersOf } from "@/lib/carriers";
 import { cn, duration, money } from "@/lib/utils";
 import type { Carrier, FlightOffer } from "@/lib/types";
+import type { Step } from "@/lib/timeline";
 
 export interface Journey {
   /** Airport-local ISO times. */
@@ -16,33 +17,71 @@ export interface Journey {
   minutes: number;
   /** "Nonstop", "1 stop · DEN", "Split in San Francisco · 5h 38m change". */
   how: string;
-  /** Time on each ticket and waiting between them, for the journey bar. */
-  segments?: Segment[];
+  /** Every flight and wait, for the journey bar and the breakdown. */
+  steps?: Step[];
 }
 
-export interface Segment {
-  kind: "ticket1" | "wait" | "ticket2" | "single";
-  minutes: number;
-  label: string;
-}
-
-/** Splicer's signature: the trip as a bar, sized by time. Ticket 1, the wait, ticket 2. */
-export function JourneyBar({ segments }: { segments: Segment[] }) {
+/** Splicer's signature: the whole trip as a bar, sized by time. Every flight and every wait. */
+export function JourneyBar({ steps }: { steps: Step[] }) {
   return (
     <span className="flex h-2 items-center gap-[3px]" aria-hidden>
-      {segments.map((s, i) => (
+      {steps.map((s, i) => (
         <span
           key={i}
-          title={s.label}
-          style={{ flexGrow: Math.max(s.minutes, 20), flexBasis: 0 }}
+          title={s.kind === "flight" ? `${s.from}→${s.to}, ${duration(s.minutes)}` : `Wait in ${s.at}, ${duration(s.minutes)}`}
+          style={{ flexGrow: Math.max(s.minutes, 25), flexBasis: 0 }}
           className={cn(
-            s.kind === "ticket1" && "h-1.5 rounded-full bg-indigo",
-            s.kind === "ticket2" && "h-1.5 rounded-full bg-brand",
-            s.kind === "single" && "h-1.5 rounded-full bg-muted-foreground/60",
-            s.kind === "wait" && "h-0 border-t-2 border-dotted border-brand/60",
+            s.kind === "flight" && "h-1.5 rounded-full",
+            s.kind === "flight" && s.ticket === "t1" && "bg-indigo",
+            s.kind === "flight" && s.ticket === "t2" && "bg-brand",
+            s.kind === "flight" && s.ticket === "one" && "bg-muted-foreground/60",
+            s.kind === "wait" && s.selfTransfer && "h-0 border-t-2 border-dotted border-brand",
+            s.kind === "wait" && !s.selfTransfer && "h-0 border-t border-dashed border-muted-foreground/60",
           )}
         />
       ))}
+    </span>
+  );
+}
+
+/** Every flight and wait in words, summed up at the end: nothing hidden. */
+export function StepsBreakdown({ steps, total }: { steps: Step[]; total: number }) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-5 text-muted-foreground">
+      {steps.map((s, i) => (
+        <span key={i} className="inline-flex items-center gap-1.5">
+          {i > 0 && <span aria-hidden>·</span>}
+          {s.kind === "flight" ? (
+            <span className="inline-flex items-center gap-1">
+              <Plane
+                className={cn(
+                  "h-3 w-3 rotate-45",
+                  s.ticket === "t1" ? "text-indigo" : s.ticket === "t2" ? "text-brand" : "text-foreground/60",
+                )}
+                aria-hidden
+              />
+              <span className="font-mono text-foreground">
+                {s.from}–{s.to}
+              </span>
+              {duration(s.minutes)}
+              {s.hiddenStops > 0 && ` (${s.hiddenStops} stop${s.hiddenStops > 1 ? "s" : ""} inside)`}
+            </span>
+          ) : (
+            <span
+              className={cn(
+                "rounded px-1",
+                s.selfTransfer ? "bg-brand/15 font-semibold text-foreground" : "bg-muted text-foreground/80",
+              )}
+            >
+              {s.selfTransfer ? "change tickets" : "layover"} in {s.at} {duration(s.minutes)}
+            </span>
+          )}
+        </span>
+      ))}
+      <span className="inline-flex items-center gap-1.5">
+        <span aria-hidden>=</span>
+        <span className="font-semibold text-foreground">{duration(total)} total</span>
+      </span>
     </span>
   );
 }
@@ -78,9 +117,10 @@ function JourneyLine({ j }: { j: Journey }) {
         · {j.how}
       </div>
       <div className="text-right text-sm tabular-nums text-muted-foreground sm:hidden">{duration(j.minutes)}</div>
-      {j.segments && j.segments.length > 0 && (
-        <div className="order-4 col-span-2 pt-0.5 sm:col-span-2">
-          <JourneyBar segments={j.segments} />
+      {j.steps && j.steps.length > 0 && (
+        <div className="order-4 col-span-2 space-y-1 pt-0.5 sm:col-span-2">
+          <JourneyBar steps={j.steps} />
+          <StepsBreakdown steps={j.steps} total={j.minutes} />
         </div>
       )}
     </div>

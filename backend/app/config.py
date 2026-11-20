@@ -110,6 +110,10 @@ class Settings:
     booking_max_attempts: int = 2
 
     price_cache_ttl_seconds: int = 300
+    # Speed: each round of price requests waits at most this long, then carries on with what has
+    # come back (late answers still land in the cache). The regular fare gets longer: it's essential.
+    round_deadline_seconds: float = 15.0
+    baseline_deadline_seconds: float = 30.0
     offer_ttl_seconds: int = 30 * 60
 
     # Launch monetization: flat fee to unlock a splice; splices that don't beat it are hidden
@@ -194,5 +198,7 @@ def get_settings() -> Settings:
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),
         max_detour_ratio=_float("SPLICER_MAX_DETOUR_RATIO", 1.40),
         safety_buffer=_int("SPLICER_SAFETY_BUFFER_MIN", 15),
+        round_deadline_seconds=_float("SPLICER_ROUND_DEADLINE_SECONDS", 15.0),
+        baseline_deadline_seconds=_float("SPLICER_BASELINE_DEADLINE_SECONDS", 30.0),
         booking_workers=_int("SPLICER_BOOKING_WORKERS", 4),
     )

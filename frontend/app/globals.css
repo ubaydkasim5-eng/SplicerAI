@@ -4,8 +4,41 @@
 
 @layer base {
   :root {
-    /* Night flight: dark first. Deep blue-black page, slightly raised cards, one electric mint
-       accent for money saved and the main action, and a soft indigo for "ticket 1". */
+    /* Night flight, light edition: airy blue-white page, white cards, deep navy text. The
+       mint accent marks money saved and the main action; indigo marks "ticket 1". Header
+       areas keep the night-sky look via .theme-dark below. */
+    color-scheme: light;
+    --background: 228 33% 97%;
+    --foreground: 233 32% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 233 32% 12%;
+    --ink: 235 28% 8%;
+    --ink-soft: 233 22% 13%;
+    --brand: 161 70% 40%;
+    --cta: 161 72% 46%;
+    --indigo: 238 72% 62%;
+    --primary: 161 70% 40%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 228 26% 94%;
+    --secondary-foreground: 233 32% 12%;
+    --muted: 228 26% 94%;
+    --muted-foreground: 231 12% 42%;
+    --accent: 161 70% 40%;
+    --accent-foreground: 0 0% 100%;
+    --destructive: 0 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 228 22% 88%;
+    --input: 228 18% 82%;
+    --ring: 161 70% 40%;
+    --radius: 1rem;
+    --risk-low: 158 65% 30%;
+    --risk-medium: 32 90% 40%;
+    --risk-high: 0 72% 48%;
+  }
+
+  /* The dark palette, for header areas (and a whole-site dark mode if ever wanted). */
+  .theme-dark,
+  [data-theme="dark"] {
     color-scheme: dark;
     --background: 233 22% 9%;
     --foreground: 232 30% 95%;
@@ -29,10 +62,10 @@
     --border: 231 20% 22%;
     --input: 231 18% 27%;
     --ring: 161 85% 66%;
-    --radius: 1rem;
     --risk-low: 158 70% 55%;
     --risk-medium: 38 95% 62%;
     --risk-high: 0 85% 67%;
+    color: hsl(var(--foreground));
   }
 
   * {

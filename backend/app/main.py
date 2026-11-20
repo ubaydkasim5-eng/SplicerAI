@@ -30,6 +30,7 @@ from .models import (
     WatchView,
     UnlockRequest,
     UnlockResult,
+    QuickFares,
 )
 from .providers.flights import (DuffelFlightProvider, FlightProvider, IgnavFlightProvider, MockFlightProvider,
                                ProviderUnavailable)
@@ -265,6 +266,17 @@ async def airports(
 @app.post("/api/search", response_model=SearchResponse)
 async def search_post(req: SearchRequest, svc: dict = Depends(services)):
     return await _run_search(req, svc)
+
+
+@app.post("/api/regular", response_model=QuickFares)
+async def regular_fares(req: SearchRequest, svc: dict = Depends(services)):
+    """The regular fares only: shown while the full split search is still running."""
+    try:
+        return await svc["engine"].regular_fares(req)
+    except UnknownAirport as e:
+        raise HTTPException(status_code=422, detail=f"Unknown airport code: {e.args[0]}")
+    except ProviderUnavailable as e:
+        raise HTTPException(status_code=503, detail=f"Live prices are unavailable: {e.args[0]}")
 
 
 @app.get("/api/search", response_model=SearchResponse)

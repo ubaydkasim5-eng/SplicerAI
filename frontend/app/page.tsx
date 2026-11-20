@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowRight, Route, ShieldCheck, Split } from "lucide-react";
 import { SearchBar } from "@/components/search-bar";
@@ -7,10 +8,11 @@ import { RiskNotice } from "@/components/risk-consent";
 import { PriceHints, PricesChecked } from "@/components/price-accuracy";
 import { RoundTripSplits } from "@/components/round-trip-split-card";
 import { RouteMap } from "@/components/results";
+import { Searching } from "@/components/searching";
 import { WatchForm } from "@/components/watch-form";
-import { getAirport, searchFlights } from "@/lib/api";
+import { getAirport, regularFares, searchFlights, type SearchOutcome } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { SearchParams } from "@/lib/types";
+import type { Airport, QuickFares, SearchParams } from "@/lib/types";
 
 type RawParams = Record<string, string | string[] | undefined>;
 
@@ -72,19 +74,23 @@ export const dynamic = "force-dynamic";
 
 export default async function Page({ searchParams }: { searchParams: Promise<RawParams> }) {
   const query = parse(await searchParams);
-  const [origin, destination, outcome] = await Promise.all([
+  // Start both searches now without waiting: the regular fares come back in seconds and show
+  // inside the "searching" panel; the full split search streams in when it's done. They share
+  // their price requests on the backend, so the quick one costs nothing extra.
+  const startedAt = Date.now();
+  const quick = query ? regularFares(query) : null;
+  const full = query ? searchFlights(query) : null;
+  const [origin, destination] = await Promise.all([
     query ? getAirport(query.origin) : null,
     query ? getAirport(query.destination) : null,
-    query ? searchFlights(query) : null,
   ]);
   const now = new Date();
   const today = now.toISOString().slice(0, 10);
   const inFourWeeks = new Date(now.getTime() + 28 * 864e5).toISOString().slice(0, 10);
-  const sandbox = outcome?.ok ? outcome.data.meta.inventory_source === "mock" : false;
 
   return (
     <>
-      <div className={cn("hero-bg text-white", query ? "pb-28" : "pb-36 sm:pb-40")}>
+      <div className={cn("theme-dark hero-bg text-white", query ? "pb-28" : "pb-36 sm:pb-40")}>
         <nav className="container flex items-center justify-between py-5">
           <Link href="/" className="flex items-center gap-2 font-display text-xl font-bold tracking-tight">
             <span className="grid h-8 w-8 place-items-center rounded-xl bg-brand text-ink">
@@ -97,12 +103,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
               <a href="#how" className="hidden hover:text-white sm:inline">
                 How it works
               </a>
-            )}
-            {sandbox && (
-              <span className="rounded-full border border-white/20 px-3 py-1 text-xs">
-                <span className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-amber-400 align-middle" />
-                Simulated prices
-              </span>
             )}
           </div>
         </nav>
@@ -137,6 +137,122 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
           minDate={today}
         />
 
+        {query && (
+          <Suspense
+            key={`results-${JSON.stringify(query)}`}
+            fallback={<Searching origin={origin} destination={destination} roundTrip={!!query.return_date} startedAt={startedAt} />}
+          >
+            <RegularThenSplits
+              quick={quick!}
+              full={full!}
+              query={query}
+              origin={origin}
+              destination={destination}
+              startedAt={startedAt}
+            />
+          </Suspense>
+        )}
+
+        {!query && (
+          <>
+            <section aria-labelledby="starters">
+              <h2 id="starters" className="mb-3 text-sm font-semibold text-muted-foreground">
+                Not sure where to start? Try one, four weeks out
+              </h2>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {STARTERS.map((s) => (
+                  <Link
+                    key={s.from + s.to}
+                    href={`/?origin=${s.from}&destination=${s.to}&departure_date=${inFourWeeks}`}
+                    className="group rounded-3xl border bg-card p-5 shadow-lift transition-all hover:-translate-y-1 hover:bg-ink hover:text-white hover:shadow-float"
+                  >
+                    <div className="flex items-center gap-2 font-mono text-sm font-semibold">
+                      {s.from}
+                      <span className="h-px flex-1 border-t border-dashed border-current opacity-40" />
+                      {s.to}
+                    </div>
+                    <div className="mt-3 font-display text-lg font-semibold leading-tight">
+                      {s.fromCity} to {s.toCity}
+                    </div>
+                    <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground group-hover:text-brand">
+                      Search this route <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-1" aria-hidden />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+
+            <section id="how" aria-labelledby="how-title" className="scroll-mt-8">
+              <h2 id="how-title" className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
+                How a splice works
+              </h2>
+              <ol className="mt-6 grid gap-4 md:grid-cols-3">
+                {STEPS.map((s, i) => (
+                  <li key={s.title} className="rounded-3xl border bg-card p-6 shadow-lift">
+                    <div className="flex items-center justify-between">
+                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ink text-brand">
+                        <s.icon className="h-5 w-5" aria-hidden />
+                      </span>
+                      <span className="font-mono text-sm text-muted-foreground">0{i + 1}</span>
+                    </div>
+                    <h3 className="mt-5 font-display text-xl font-semibold leading-snug">{s.title}</h3>
+                    <p className="mt-2 text-sm text-muted-foreground">{s.body}</p>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-6 rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">The trade-off, plainly:</span> with two separate tickets
+                you collect and re-check your bags, and the second airline won&apos;t wait if the first is late. That is
+                why every option carries a risk score.
+              </p>
+            </section>
+          </>
+        )}
+      </main>
+    </>
+  );
+}
+
+/** Regular fares first (inside the searching panel), then the full results replace it. */
+async function RegularThenSplits({
+  quick,
+  full,
+  query,
+  origin,
+  destination,
+  startedAt,
+}: {
+  quick: Promise<QuickFares | null>;
+  full: Promise<SearchOutcome>;
+  query: SearchParams;
+  origin: Airport | null;
+  destination: Airport | null;
+  startedAt: number;
+}) {
+  const regular = await quick;
+  return (
+    <Suspense
+      fallback={
+        <Searching
+          origin={origin}
+          destination={destination}
+          roundTrip={!!query.return_date}
+          startedAt={startedAt}
+          regular={regular}
+        />
+      }
+    >
+      <Results outcome={full} query={query} />
+    </Suspense>
+  );
+}
+
+/** The full search: rendered on the server and streamed in when it finishes. */
+async function Results({ outcome: pending, query }: { outcome: Promise<SearchOutcome>; query: SearchParams }) {
+  const outcome = await pending;
+  const sandbox = outcome.ok ? outcome.data.meta.inventory_source === "mock" : false;
+  return (
+    <>
         {outcome && !outcome.ok && (
           <p role="alert" className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
             {outcome.error}
@@ -169,7 +285,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
             {outcome.data.round_trip_splits.length > 0 && (
               <section aria-labelledby="rt-splits" className="space-y-4">
                 <div>
-                  <div className="hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
+                  <div className="theme-dark hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
                     <h2 id="rt-splits" className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
                       Whole trip options
                       <span className="mt-1 block font-sans text-sm font-normal tracking-normal text-muted-foreground">
@@ -226,62 +342,6 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
           </div>
         )}
 
-        {!outcome && (
-          <>
-            <section aria-labelledby="starters">
-              <h2 id="starters" className="mb-3 text-sm font-semibold text-muted-foreground">
-                Not sure where to start? Try one, four weeks out
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {STARTERS.map((s) => (
-                  <Link
-                    key={s.from + s.to}
-                    href={`/?origin=${s.from}&destination=${s.to}&departure_date=${inFourWeeks}`}
-                    className="group rounded-3xl border bg-card p-5 shadow-lift transition-all hover:-translate-y-1 hover:bg-ink hover:text-white hover:shadow-float"
-                  >
-                    <div className="flex items-center gap-2 font-mono text-sm font-semibold">
-                      {s.from}
-                      <span className="h-px flex-1 border-t border-dashed border-current opacity-40" />
-                      {s.to}
-                    </div>
-                    <div className="mt-3 font-display text-lg font-semibold leading-tight">
-                      {s.fromCity} to {s.toCity}
-                    </div>
-                    <div className="mt-2 flex items-center gap-1 text-xs text-muted-foreground group-hover:text-brand">
-                      Search this route <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-1" aria-hidden />
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            </section>
-
-            <section id="how" aria-labelledby="how-title" className="scroll-mt-8">
-              <h2 id="how-title" className="font-display text-3xl font-bold tracking-tight sm:text-4xl">
-                How a splice works
-              </h2>
-              <ol className="mt-6 grid gap-4 md:grid-cols-3">
-                {STEPS.map((s, i) => (
-                  <li key={s.title} className="rounded-3xl border bg-card p-6 shadow-lift">
-                    <div className="flex items-center justify-between">
-                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-ink text-brand">
-                        <s.icon className="h-5 w-5" aria-hidden />
-                      </span>
-                      <span className="font-mono text-sm text-muted-foreground">0{i + 1}</span>
-                    </div>
-                    <h3 className="mt-5 font-display text-xl font-semibold leading-snug">{s.title}</h3>
-                    <p className="mt-2 text-sm text-muted-foreground">{s.body}</p>
-                  </li>
-                ))}
-              </ol>
-              <p className="mt-6 rounded-2xl bg-muted px-4 py-3 text-sm text-muted-foreground">
-                <span className="font-semibold text-foreground">The trade-off, plainly:</span> with two separate tickets
-                you collect and re-check your bags, and the second airline won&apos;t wait if the first is late. That is
-                why every option carries a risk score.
-              </p>
-            </section>
-          </>
-        )}
-      </main>
     </>
   );
 }

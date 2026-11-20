@@ -65,3 +65,49 @@ def test_ignav_sends_checked_bags_and_reads_bag_pricing():
     assert seen["checked_bags"] == 2
     assert offer.bag_pricing == "estimated"
     assert offer.price_verified is False
+
+
+def test_ignav_keeps_every_flight_on_a_ticket():
+    def seg(a, b, dep, arr, num):
+        return {"departure_airport": a, "arrival_airport": b, "marketing_carrier_code": num[:2], "flight_number": num,
+                "departure_time_local": dep, "arrival_time_local": arr,
+                "departure_time_utc": dep + ":00Z", "arrival_time_utc": arr + ":00Z"}
+    it = {"ignav_id": "x", "price": {"amount": 900, "currency": "USD"},
+          "outbound": {"carrier": "Royal Jordanian", "segments": [
+              seg("DXB", "AMM", "2026-12-28T06:45", "2026-12-28T10:10", "RJ611"),
+              seg("AMM", "ORD", "2026-12-28T14:35", "2026-12-29T02:45", "RJ265"),
+              seg("ORD", "DFW", "2026-12-29T04:45", "2026-12-29T07:25", "AA1234")]}}
+    p = _provider(lambda req: httpx.Response(200, json={"itineraries": [it]}))
+    [offer] = asyncio.run(p.search("DXB", "DFW", date(2026, 12, 28)))
+    assert [(s.origin, s.destination, s.duration_minutes) for s in offer.segments] == [
+        ("DXB", "AMM", 205), ("AMM", "ORD", 730), ("ORD", "DFW", 160)]
+    assert offer.segments[2].flight_number == "AA1234"
+    assert offer.via == ["AMM", "ORD"] and offer.stops == 2
+
+
+def test_identical_requests_in_flight_share_one_paid_call_and_survive_a_deadline():
+    from app.engine import SplicerEngine
+    from app.providers.flights import MockFlightProvider
+
+    calls = []
+
+    class Slow(MockFlightProvider):
+        async def _search(self, *a):
+            calls.append(a)
+            await asyncio.sleep(0.2)
+            return await super()._search(*a)
+
+    p = Slow()
+
+    async def run():
+        args = ("JFK", "LHR", date(2026, 12, 14))
+        both = await asyncio.gather(p.search(*args), p.search(*args))
+        assert both[0] is both[1] and len(calls) == 1          # shared, one paid request
+        # A caller that gives up early gets the default; the request still finishes and is cached.
+        late = await SplicerEngine._bounded(p.search("JFK", "CDG", date(2026, 12, 14)), 0.05, "timeout")
+        assert late == "timeout"
+        await asyncio.sleep(0.3)
+        cached = await p.search("JFK", "CDG", date(2026, 12, 14))
+        assert cached and len(calls) == 2                       # no second request for CDG
+
+    asyncio.run(run())

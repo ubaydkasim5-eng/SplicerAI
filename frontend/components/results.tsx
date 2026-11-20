@@ -10,6 +10,7 @@ import { BookButtons, RegularTicketCard } from "@/components/regular-ticket";
 import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { cn, duration, localTime, money, stay } from "@/lib/utils";
+import { timeline } from "@/lib/timeline";
 import type {
   Airport,
   BookingLink,
@@ -39,7 +40,7 @@ export function regularJourney(f: FlightOffer): Journey {
     to: f.destination,
     minutes: f.duration_minutes,
     how: `${stopsText(f)} · one ticket`,
-    segments: [{ kind: "single", minutes: f.duration_minutes, label: `One ticket, ${duration(f.duration_minutes)}` }],
+    steps: timeline([{ flight: f, ticket: "one" }]).steps,
   };
 }
 
@@ -53,11 +54,10 @@ function splitJourney(it: Itinerary): Journey {
     to: b.destination,
     minutes: it.total_duration_minutes,
     how: `2 tickets, split in ${it.waypoint.city} (${wait})`,
-    segments: [
-      { kind: "ticket1", minutes: a.duration_minutes, label: `Ticket 1, ${duration(a.duration_minutes)}` },
-      { kind: "wait", minutes: it.layover_minutes, label: `Wait in ${it.waypoint.city}, ${wait}` },
-      { kind: "ticket2", minutes: b.duration_minutes, label: `Ticket 2, ${duration(b.duration_minutes)}` },
-    ],
+    steps: timeline([
+      { flight: a, ticket: "t1" },
+      { flight: b, ticket: "t2" },
+    ]).steps,
   };
 }
 
@@ -359,7 +359,7 @@ function Header({
   map?: React.ReactNode;
 }) {
   return (
-    <header className="hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
+    <header className="theme-dark hero-bg grid items-center gap-4 overflow-hidden rounded-3xl border p-5 sm:grid-cols-[1fr_15rem] sm:p-6 lg:grid-cols-[1fr_22rem]">
       <div className="space-y-2">
         <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
           {title} · {when}

@@ -37,7 +37,7 @@ export function RouteArc({
 }: {
   origin: Airport;
   destination: Airport;
-  /** Split points, best first. The first one is labelled. */
+  /** Split points, best first. All are labelled; the first is highlighted. */
   stops: Airport[];
   className?: string;
 }) {
@@ -63,7 +63,20 @@ export function RouteArc({
         .slice(1)
         .reverse()
         .map((p) => (
-          <circle key={p.airport.iata} cx={p.x} cy={p.y} r="4" fill="hsl(var(--ink))" stroke="white" strokeOpacity="0.5" strokeWidth="1.5" />
+          <g key={p.airport.iata}>
+            <circle cx={p.x} cy={p.y} r="4" fill="hsl(var(--ink))" stroke="white" strokeOpacity="0.7" strokeWidth="1.5" />
+            <text
+              x={p.x}
+              y={p.y - 12}
+              textAnchor="middle"
+              fill="white"
+              fillOpacity="0.7"
+              fontSize="11"
+              style={{ fontFamily: "var(--font-mono)" }}
+            >
+              {p.airport.iata}
+            </text>
+          </g>
         ))}
       {best && (
         <g>

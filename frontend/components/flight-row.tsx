@@ -27,6 +27,48 @@ function BagNote({ flight }: { flight: FlightOffer }) {
   );
 }
 
+const mins = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 60000);
+
+/** A ticket with stops, flight by flight: each flight, each layover, and the total. */
+function SegmentList({ flight }: { flight: FlightOffer }) {
+  const segs = flight.segments ?? [];
+  if (segs.length < 2) return null;
+  return (
+    <ol className="mt-3 space-y-1 rounded-xl bg-muted/60 p-3 text-xs">
+      {segs.map((s, i) => {
+        const d = localTime(s.departs_local);
+        const a = localTime(s.arrives_local);
+        const wait = i > 0 ? mins(segs[i - 1].arrives_at, s.departs_at) : 0;
+        return (
+          <li key={i} className="space-y-1">
+            {i > 0 && (
+              <div className="flex items-center gap-2 pl-5 text-muted-foreground">
+                <span className="h-3 border-l border-dashed border-muted-foreground/60" aria-hidden />
+                Layover in <span className="font-mono font-semibold text-foreground">{s.origin}</span>
+                <span className="ml-auto tabular-nums font-semibold text-foreground">{duration(wait)}</span>
+              </div>
+            )}
+            <div className="flex items-center gap-2">
+              <Plane className="h-3.5 w-3.5 shrink-0 rotate-45 text-muted-foreground" aria-hidden />
+              <span className="font-mono font-semibold">
+                {s.origin} {d.time} → {s.destination} {a.time}
+              </span>
+              <span className="text-muted-foreground">
+                {a.date !== d.date ? `${d.date} → ${a.date}` : d.date} · {s.flight_number}
+              </span>
+              <span className="ml-auto tabular-nums font-semibold">{duration(s.duration_minutes)}</span>
+            </div>
+          </li>
+        );
+      })}
+      <li className="flex items-center gap-2 border-t pt-1.5 font-semibold">
+        Total on this ticket
+        <span className="ml-auto tabular-nums">{duration(flight.duration_minutes)}</span>
+      </li>
+    </ol>
+  );
+}
+
 export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label?: string; muted?: boolean }) {
   const dep = localTime(flight.departs_local);
   const arr = localTime(flight.arrives_local);
@@ -88,6 +130,7 @@ export function FlightRow({ flight, label, muted }: { flight: FlightOffer; label
           </div>
         </div>
       </div>
+      <SegmentList flight={flight} />
     </div>
   );
 }

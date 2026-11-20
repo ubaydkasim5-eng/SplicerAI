@@ -87,6 +87,19 @@ class Carrier(BaseModel):
     name: str
 
 
+class Segment(BaseModel):
+    """One actual flight inside a ticket. A ticket with stops has several."""
+    flight_number: str
+    carrier_code: str
+    origin: str
+    destination: str
+    departs_at: datetime          # UTC
+    arrives_at: datetime          # UTC
+    departs_local: str
+    arrives_local: str
+    duration_minutes: int
+
+
 class FlightOffer(BaseModel):
     """One bookable single-ticket offer for one direction of travel."""
     id: str
@@ -107,6 +120,7 @@ class FlightOffer(BaseModel):
     checked_bags: Optional[int] = None   # included checked bags per passenger, when the source says
     via: List[str] = []                  # airports where this ticket connects, in order (empty = nonstop or unknown)
     carriers: List[Carrier] = []         # every marketing airline on the ticket, in flight order
+    segments: List[Segment] = []         # every flight on the ticket, in order (empty = unknown)
     # Bag pricing when a checked bag was requested: reported_included | estimated | unknown.
     bag_pricing: Optional[str] = None
     price_verified: Optional[bool] = None   # False: the source could not confirm this price
@@ -365,6 +379,13 @@ class DirectionResult(BaseModel):
     stop_options: List[StopOption] = []
     provider_requests: int = 0               # paid live searches spent on this direction
     hidden_by_visa: int = 0
+
+
+class QuickFares(BaseModel):
+    """The regular fares only, fetched first so the page can show them while splits load."""
+    outbound: Optional[FlightOffer] = None
+    inbound: Optional[FlightOffer] = None
+    round_trip: Optional[TripFare] = None
 
 
 class SearchMeta(BaseModel):

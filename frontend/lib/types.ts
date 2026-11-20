@@ -31,12 +31,26 @@ export interface FlightOffer {
   via?: string[];
   /** Every airline on the ticket, in flight order. */
   carriers?: Carrier[];
+  /** Every flight on the ticket, in order. Empty when the source didn't say. */
+  segments?: Segment[];
   /** Checked bag requested: reported_included | estimated | unknown. */
   bag_pricing?: "reported_included" | "estimated" | "unknown" | null;
   /** false: the source could not confirm this price. */
   price_verified?: boolean | null;
   /** When the source last saw this price (UTC). */
   observed_at?: string | null;
+}
+
+export interface Segment {
+  flight_number: string;
+  carrier_code: string;
+  origin: string;
+  destination: string;
+  departs_at: string;
+  arrives_at: string;
+  departs_local: string;
+  arrives_local: string;
+  duration_minutes: number;
 }
 
 export interface Carrier {
@@ -207,6 +221,13 @@ export interface StopOption {
   best_savings: number;
   best_spliced_price: number;
   currency: string;
+}
+
+/** The regular fares only, fetched first. */
+export interface QuickFares {
+  outbound: FlightOffer | null;
+  inbound: FlightOffer | null;
+  round_trip: TripFare | null;
 }
 
 export interface SearchResponse {

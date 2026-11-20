@@ -1,5 +1,5 @@
 import "server-only";
-import type { Airport, SearchParams, SearchResponse } from "./types";
+import type { Airport, QuickFares, SearchParams, SearchResponse } from "./types";
 
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
@@ -17,12 +17,32 @@ function describe(detail: unknown): string {
   return "The search could not be completed.";
 }
 
-export async function searchFlights(params: SearchParams): Promise<SearchOutcome> {
+function requestBody(params: SearchParams) {
   const body: Record<string, unknown> = { ...params };
   if (!params.return_date) delete body.return_date;
   if (!params.nationality) delete body.nationality;
   if (!params.stop_nights?.length) delete body.stop_nights;
   if (!params.checked_bag) delete body.checked_bag;
+  return body;
+}
+
+/** The regular fares only: arrives in a few seconds, shown while the split search runs. */
+export async function regularFares(params: SearchParams): Promise<QuickFares | null> {
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/regular`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody(params)),
+      cache: "no-store",
+    });
+    return res.ok ? ((await res.json()) as QuickFares) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchFlights(params: SearchParams): Promise<SearchOutcome> {
+  const body = requestBody(params);
   try {
     const res = await fetch(`${BACKEND_URL}/api/search`, {
       method: "POST",

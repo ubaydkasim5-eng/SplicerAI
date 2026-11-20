@@ -35,6 +35,7 @@ from .models import (
     WaypointOut,
     PriceHint,
     RegularOption,
+    QuickFares,
 )
 from .planner import Candidate, Pass1Planner
 from .providers.flights import CHECKED_BAGS, REQUEST_COUNTER, FlightProvider
@@ -107,6 +108,17 @@ class SplicerEngine:
         return [o for o in offers if not ends.intersection(o.via)]
 
     # ------------------------------------------------------------------ helpers
+
+    @staticmethod
+    async def _bounded(coro, seconds: float, default):
+        """Wait at most `seconds` for a price request; on timeout carry on without it.
+
+        The request itself keeps running (the provider shields it) and fills the cache.
+        """
+        try:
+            return await asyncio.wait_for(coro, seconds)
+        except asyncio.TimeoutError:
+            return default
 
     def _in(self, cents: int, cur: str, target: str) -> Optional[int]:
         if cur == target:
@@ -252,21 +264,55 @@ class SplicerEngine:
         add("Next cheapest", next((f for f in rest if (f.flight_number, f.departs_at) not in taken), None))
         return out[:3]
 
+    async def regular_fares(self, req: SearchRequest) -> QuickFares:
+        """Just the regular fares, as fast as possible. Same requests (and cache) as the full search,
+        so asking for these first costs nothing extra."""
+        origin = self.waypoints.get_airport(req.origin)
+        dest = self.waypoints.get_airport(req.destination)
+        CHECKED_BAGS.set(req.passengers if req.checked_bag else 0)
+        s = self.settings
+
+        def one_way(a: Airport, b: Airport, on: date):
+            return self._bounded(self.flights.search(a.iata, b.iata, on, req.passengers,
+                                                     max_connections=s.baseline_max_connections),
+                                 s.baseline_deadline_seconds, [])
+
+        tasks = [one_way(origin, dest, req.departure_date)]
+        if req.return_date:
+            tasks.append(one_way(dest, origin, req.return_date))
+            tasks.append(self._bounded(self.flights.search_round_trip(
+                origin.iata, dest.iata, req.departure_date, req.return_date, req.passengers,
+                max_connections=s.baseline_max_connections), s.baseline_deadline_seconds, []))
+        found = await asyncio.gather(*tasks)
+        return QuickFares(
+            outbound=found[0][0] if found[0] else None,
+            inbound=found[1][0] if len(found) > 1 and found[1] else None,
+            round_trip=found[2][0] if len(found) > 2 and found[2] else None,
+        )
+
     async def _direction(self, origin: Airport, dest: Airport, on: date, req: SearchRequest) -> DirectionResult:
         s = self.settings
         counter = [0]
         REQUEST_COUNTER.set(counter)
         loop = asyncio.get_running_loop()
 
-        baseline_offers = await self.flights.search(
-            origin.iata, dest.iata, on, req.passengers, max_connections=s.baseline_max_connections
-        )
-        baseline = baseline_offers[0] if baseline_offers else None
-        baseline_usd = self._usd_pp(baseline, req.passengers) if baseline else None
-
+        # ---- Round 1: the regular fare and first tickets to every shortlisted airport, together.
+        # The shortlist doesn't wait for the regular fare (it only uses it to prune), which saves
+        # a whole round of waiting on the price source.
+        baseline_task = asyncio.ensure_future(self._bounded(
+            self.flights.search(origin.iata, dest.iata, on, req.passengers, max_connections=s.baseline_max_connections),
+            s.baseline_deadline_seconds, [],
+        ))
         candidates: List[Candidate] = await loop.run_in_executor(
-            None, self.planner.plan, origin, dest, on, baseline_usd
+            None, self.planner.plan, origin, dest, on, None
         )
+        leg1_task = asyncio.gather(*(
+            self._bounded(self.flights.search(origin.iata, c.waypoint.airport.iata, on, req.passengers,
+                                              max_connections=s.leg_max_connections), s.round_deadline_seconds, [])
+            for c in candidates
+        ))
+        baseline_offers, leg1_lists = await asyncio.gather(baseline_task, leg1_task)
+        baseline = baseline_offers[0] if baseline_offers else None
         result = DirectionResult(
             origin=arbitrage.airport_out(origin),
             destination=arbitrage.airport_out(dest),
@@ -284,11 +330,6 @@ class SplicerEngine:
             result.provider_requests = counter[0]
             return result  # nothing to beat
 
-        # ---- Pass 2a: first legs to every finalist, all at once.
-        leg1_lists = await asyncio.gather(
-            *(self.flights.search(origin.iata, c.waypoint.airport.iata, on, req.passengers,
-                                  max_connections=s.leg_max_connections) for c in candidates)
-        )
         ends = self._area(origin) | self._area(dest)
         leg1_lists = [self.drop_backtracks(leg1, ends) for leg1 in leg1_lists]
         survivors: List[Tuple[int, Candidate, List[FlightOffer]]] = []
@@ -353,10 +394,10 @@ class SplicerEngine:
         """The regular round-trip ticket: one paid search, the real price to beat."""
         counter = [0]
         REQUEST_COUNTER.set(counter)
-        fares = await self.flights.search_round_trip(
+        fares = await self._bounded(self.flights.search_round_trip(
             origin.iata, dest.iata, req.departure_date, req.return_date, req.passengers,
             max_connections=self.settings.baseline_max_connections,
-        )
+        ), self.settings.baseline_deadline_seconds, [])
         return fares, counter[0]
 
     async def _round_trip_split_fares(self, origin: Airport, dest: Airport, req: SearchRequest):
@@ -372,8 +413,10 @@ class SplicerEngine:
         hubs = roundtrip.gateway_hubs(origin, dest, self.waypoints.all_airports(), s)
 
         async def per_hub(hub: Airport):
-            a = await self.flights.search_round_trip(origin.iata, hub.iata, req.departure_date, req.return_date,
-                                                     req.passengers, max_connections=s.baseline_max_connections)
+            a = await self._bounded(
+                self.flights.search_round_trip(origin.iata, hub.iata, req.departure_date, req.return_date,
+                                               req.passengers, max_connections=s.baseline_max_connections),
+                s.round_deadline_seconds, [])
             a = [f for f in a if roundtrip.avoids(f, ends)]
             # The cheapest ticket A fares, plus the fastest few so quick trips aren't cut on price.
             fastest = sorted(a, key=lambda f: (f.outbound.duration_minutes + f.inbound.duration_minutes, f.price_cents))
@@ -387,8 +430,10 @@ class SplicerEngine:
                 return hub, a, []
 
             async def b_on(out: date, back: date):
-                return await self.flights.search_round_trip(hub.iata, dest.iata, out, back, req.passengers,
-                                                            max_connections=s.leg_max_connections)
+                return await self._bounded(
+                    self.flights.search_round_trip(hub.iata, dest.iata, out, back, req.passengers,
+                                                   max_connections=s.leg_max_connections),
+                    s.round_deadline_seconds, [])
             first = await b_on(*pairs[0])       # probe: no fares at all means no route, stop there
             rest = await asyncio.gather(*(b_on(*p) for p in pairs[1:])) if first else []
             b = [f for f in first + [x for r in rest for x in r] if roundtrip.avoids(f, ends)]
@@ -634,7 +679,8 @@ class SplicerEngine:
     ) -> Tuple[int, List[Itinerary]]:
         s = self.settings
         leg2_by_day = await asyncio.gather(
-            *(self.flights.search(hub.iata, dest.iata, d, req.passengers, max_connections=s.leg_max_connections)
+            *(self._bounded(self.flights.search(hub.iata, dest.iata, d, req.passengers,
+                                                max_connections=s.leg_max_connections), s.round_deadline_seconds, [])
               for d in days)
         )
         leg2 = self.drop_backtracks([o for day in leg2_by_day for o in day], self._area(origin) | self._area(dest))

@@ -4,7 +4,9 @@ MockFlightProvider is a deterministic synthetic inventory (same query -> same
 flights) so the whole engine runs offline. DuffelFlightProvider talks to the
 Duffel API and is selected automatically when DUFFEL_API_TOKEN is set.
 """
+import asyncio
 import contextvars
+import os
 import hashlib
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -15,7 +17,7 @@ import httpx
 
 from .. import geo
 from ..data.airports import AIRPORTS, Airport
-from ..models import Carrier, FlightOffer, Passenger, TripFare
+from ..models import Carrier, FlightOffer, Passenger, Segment, TripFare
 
 
 # Paid live searches made inside the current search (engine sets a fresh list per direction).
@@ -78,6 +80,18 @@ class FlightProvider:
         # Called with (offers, date, passengers) after every live search: feeds fare memory.
         self.observer: Optional[Callable[[List[FlightOffer], date, int], None]] = None
         self.total_requests = 0
+        # Requests in flight, by cache key: identical questions asked at the same time share one
+        # paid request. Callers await a shield, so a caller giving up (deadline) never cancels it:
+        # the answer still lands in the cache for the next search.
+        self._inflight: Dict[tuple, "asyncio.Future"] = {}
+
+    async def _shared(self, key: tuple, make):
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.ensure_future(make())
+            self._inflight[key] = task
+            task.add_done_callback(lambda _t, k=key: self._inflight.pop(k, None))
+        return await asyncio.shield(task)
 
     async def search(
         self, origin: str, destination: str, on: date, passengers: int = 1, max_connections: int = 0
@@ -87,21 +101,26 @@ class FlightProvider:
         hit = self._cache.get(key)
         if hit and hit[0] > time.monotonic():
             return hit[1]
-        self.total_requests += 1
-        counter = REQUEST_COUNTER.get()
-        if counter is not None:
-            counter[0] += 1
-        offers = await self._search(origin, destination, on, passengers, max_connections)
-        if self.observer and offers:
-            try:
-                self.observer(offers, on, passengers)
-            except Exception:  # memory is best-effort; never fail a search over it
-                pass
-        self._cache[key] = (time.monotonic() + self._cache_ttl, offers)
-        if len(self._cache) > 5000:
-            self._cache.clear()
-            self.offers.prune()
-        return offers
+        if key not in self._inflight:
+            self.total_requests += 1
+            counter = REQUEST_COUNTER.get()
+            if counter is not None:
+                counter[0] += 1
+
+        async def fetch():
+            offers = await self._search(origin, destination, on, passengers, max_connections)
+            if self.observer and offers:
+                try:
+                    self.observer(offers, on, passengers)
+                except Exception:  # memory is best-effort; never fail a search over it
+                    pass
+            self._cache[key] = (time.monotonic() + self._cache_ttl, offers)
+            if len(self._cache) > 5000:
+                self._cache.clear()
+                self.offers.prune()
+            return offers
+
+        return await self._shared(key, fetch)
 
     async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
         raise NotImplementedError
@@ -116,14 +135,19 @@ class FlightProvider:
             return hit[1]
         if not self.supports_round_trip:
             return []
-        self.total_requests += 1
-        counter = REQUEST_COUNTER.get()
-        if counter is not None:
-            counter[0] += 1
-        fares = await self._search_round_trip(origin, destination, out, back, passengers, max_connections)
-        fares.sort(key=lambda f: f.price_cents)
-        self._cache[key] = (time.monotonic() + self._cache_ttl, fares)
-        return fares
+        if key not in self._inflight:
+            self.total_requests += 1
+            counter = REQUEST_COUNTER.get()
+            if counter is not None:
+                counter[0] += 1
+
+        async def fetch():
+            fares = await self._search_round_trip(origin, destination, out, back, passengers, max_connections)
+            fares.sort(key=lambda f: f.price_cents)
+            self._cache[key] = (time.monotonic() + self._cache_ttl, fares)
+            return fares
+
+        return await self._shared(key, fetch)
 
     supports_round_trip = False
 
@@ -196,6 +220,8 @@ class MockFlightProvider(FlightProvider):
         self.fail_offer_ids: set = set()        # test hook: booking these raises
         self.fail_cancel_order_ids: set = set()  # test hook: cancelling these raises
         self.orders: Dict[str, str] = {}        # order_id -> confirmed | cancelled
+        # Dev aid: simulate live-API latency per request so loading screens can be seen and tested.
+        self.delay = int(os.environ.get("SPLICER_MOCK_DELAY_MS", "0")) / 1000
 
     @staticmethod
     def has_nonstop(a: Airport, b: Airport, dist: float) -> bool:
@@ -224,6 +250,8 @@ class MockFlightProvider(FlightProvider):
         return 2 + _hash("freq", lo, hi) % (4 if 1 in (a.tier, b.tier) else 2)
 
     async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
+        if self.delay:
+            await asyncio.sleep(self.delay)
         a, b = self.airports.get(origin), self.airports.get(destination)
         if not a or not b or a.iata == b.iata:
             return []
@@ -256,8 +284,9 @@ class MockFlightProvider(FlightProvider):
     supports_round_trip = True
 
     async def _search_round_trip(self, origin, destination, out, back, passengers, max_connections) -> List[TripFare]:
-        there = await self._search(origin, destination, out, passengers, max_connections)
-        home = await self._search(destination, origin, back, passengers, max_connections)
+        # One request's worth of latency, like a real round-trip search.
+        there, home = await asyncio.gather(self._search(origin, destination, out, passengers, max_connections),
+                                           self._search(destination, origin, back, passengers, max_connections))
         if not there or not home:
             return []
         lo, hi = sorted((origin, destination))
@@ -271,6 +300,34 @@ class MockFlightProvider(FlightProvider):
             ))
         return fares
 
+    _MOCK_HUBS = ["ORD", "DFW", "ATL", "DEN", "LHR", "FRA", "AMS", "IST", "DXB", "DOH", "SIN", "HKG"]
+
+    @classmethod
+    def _mock_segments(cls, a, b, dep, arr, code, number, stops):
+        """Segments for a simulated ticket; a one-stop ticket connects at the best-placed big hub."""
+        if not stops:
+            return [Segment(flight_number=f"{code}{number}", carrier_code=code, origin=a.iata, destination=b.iata,
+                            departs_at=dep, arrives_at=arr, departs_local=_local(dep, a.tz),
+                            arrives_local=_local(arr, b.tz),
+                            duration_minutes=int((arr - dep).total_seconds() // 60))], []
+        hubs = [AIRPORTS[h] for h in cls._MOCK_HUBS if h in AIRPORTS and h not in (a.iata, b.iata)]
+        if not hubs:
+            return [], []
+        h = min(hubs, key=lambda x: geo.haversine_km(a.point, x.point) + geo.haversine_km(x.point, b.point))
+        d1, d2 = geo.haversine_km(a.point, h.point), geo.haversine_km(h.point, b.point)
+        flying = (arr - dep).total_seconds() / 60 - 150
+        m1 = max(45, int(flying * d1 / (d1 + d2 or 1)))
+        land = dep + timedelta(minutes=m1)
+        leave = land + timedelta(minutes=150)
+        return [
+            Segment(flight_number=f"{code}{number}", carrier_code=code, origin=a.iata, destination=h.iata,
+                    departs_at=dep, arrives_at=land, departs_local=_local(dep, a.tz), arrives_local=_local(land, h.tz),
+                    duration_minutes=m1),
+            Segment(flight_number=f"{code}{number + 1}", carrier_code=code, origin=h.iata, destination=b.iata,
+                    departs_at=leave, arrives_at=arr, departs_local=_local(leave, h.tz),
+                    arrives_local=_local(arr, b.tz), duration_minutes=int((arr - leave).total_seconds() // 60)),
+        ], [h.iata]
+
     def _make(self, a, b, on, i, code, cname, dist, stops, per_pax, passengers) -> FlightOffer:
         minute = 300 + (_hash("dep", a.iata, b.iata, i) % 204) * 5       # 05:00 .. 21:55 local
         depart_local = datetime(on.year, on.month, on.day, tzinfo=ZoneInfo(a.tz)) + timedelta(minutes=minute)
@@ -278,6 +335,7 @@ class MockFlightProvider(FlightProvider):
         dep = depart_local.astimezone(timezone.utc)
         arr = dep + timedelta(minutes=duration)
         number = 100 + _hash("num", a.iata, b.iata, i) % 8900
+        segments, via = self._mock_segments(a, b, dep, arr, code, number, stops)
         return FlightOffer(
             id=f"mock_{a.iata}{b.iata}_{on.isoformat()}_{i}_{stops}_{passengers}",
             origin=a.iata,
@@ -292,6 +350,8 @@ class MockFlightProvider(FlightProvider):
             arrives_local=_local(arr, b.tz),
             duration_minutes=duration,
             stops=stops,
+            via=via,
+            segments=segments,
             price_cents=int(round((per_pax + (MOCK_BAG_USD if CHECKED_BAGS.get() else 0)) * 100)) * passengers,
             bag_pricing="estimated" if CHECKED_BAGS.get() else None,
             price_verified=True,
@@ -406,6 +466,20 @@ class DuffelFlightProvider(FlightProvider):
                 source=self.name,
                 checked_bags=checked,
                 via=[s["destination"]["iata_code"] for s in segs[:-1]],
+                segments=[
+                    Segment(
+                        flight_number=f'{s["marketing_carrier"]["iata_code"]}{s["marketing_carrier_flight_number"]}',
+                        carrier_code=s["marketing_carrier"]["iata_code"],
+                        origin=s["origin"]["iata_code"], destination=s["destination"]["iata_code"],
+                        departs_at=self._to_utc(s["departing_at"], s["origin"].get("time_zone")),
+                        arrives_at=self._to_utc(s["arriving_at"], s["destination"].get("time_zone")),
+                        departs_local=s["departing_at"][:16], arrives_local=s["arriving_at"][:16],
+                        duration_minutes=int((self._to_utc(s["arriving_at"], s["destination"].get("time_zone"))
+                                              - self._to_utc(s["departing_at"], s["origin"].get("time_zone")))
+                                             .total_seconds() // 60),
+                    )
+                    for s in segs
+                ],
                 carriers=_carriers((s["marketing_carrier"]["iata_code"], s["marketing_carrier"].get("name"))
                                    for s in segs),
                 observed_at=datetime.now(timezone.utc),
@@ -538,6 +612,24 @@ class IgnavFlightProvider(FlightProvider):
         ap = AIRPORTS.get(seg.get(f"{side}_airport", ""))
         return local.replace(tzinfo=ZoneInfo(tz or (ap.tz if ap else "UTC"))).astimezone(timezone.utc)
 
+    def _segments(self, segs: List[dict]) -> List[Segment]:
+        out = []
+        for s in segs:
+            try:
+                d, a = self._when(s, "departure"), self._when(s, "arrival")
+                c = s.get("marketing_carrier_code") or ""
+                n = s.get("flight_number") or ""
+                out.append(Segment(
+                    flight_number=n if not c or n.startswith(c) else f"{c}{n}", carrier_code=c,
+                    origin=s["departure_airport"], destination=s["arrival_airport"], departs_at=d, arrives_at=a,
+                    departs_local=str(s.get("departure_time_local", ""))[:16],
+                    arrives_local=str(s.get("arrival_time_local", ""))[:16],
+                    duration_minutes=int(s.get("duration_minutes") or (a - d).total_seconds() // 60),
+                ))
+            except (KeyError, ValueError, TypeError):
+                return []
+        return out
+
     def _parse(self, raw: dict, origin: str, destination: str) -> Optional[FlightOffer]:
         try:
             leg = raw["outbound"]
@@ -572,6 +664,7 @@ class IgnavFlightProvider(FlightProvider):
                     last.get("marketing_carrier_code") or "", last.get("flight_number") or "") if len(segs) > 1 else None,
                 final_departs_local=str(last.get("departure_time_local", ""))[:16] if len(segs) > 1 else None,
                 via=[s["arrival_airport"] for s in segs[:-1] if s.get("arrival_airport")],
+                segments=self._segments(segs),
                 carriers=_carriers([(code, (leg.get("carrier") or "").split(",")[0].strip() or None)] + [
                     (s.get("marketing_carrier_code"),
                      s.get("marketing_carrier_name")
