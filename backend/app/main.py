@@ -21,9 +21,13 @@ from .models import (
     CheckoutStatus,
     SearchRequest,
     SearchResponse,
+    TripEmailRequest,
     TripOutcomeRequest,
+    TripRatingRequest,
     TripStepRequest,
     TripView,
+    WatchRequest,
+    WatchView,
     UnlockRequest,
     UnlockResult,
 )
@@ -42,6 +46,9 @@ from .store import FareMemory, LocalStore, PredictionLog, RouteMap, Telemetry
 from .transfer import TransferData
 from .trips import ObservedTransfers, TripError, TripLog
 from .wins import SpliceWins
+from .alerts import AlertError, FareHistory, WatchList
+from .notify import Notifier
+from . import stopover
 from .weather import NoForecast, NWSForecast, OpenMeteoForecast
 from .unlock import UnlockService, UnlockValidationError
 from .visa import VisaChecker
@@ -144,6 +151,14 @@ def build_services(settings: Settings) -> dict:
         "trips": trips,
         "observed": observed,
         "wins": wins,
+        "notifier": Notifier(store, settings.resend_api_key, settings.email_from),
+        "watches": WatchList(store, settings.alert_max_watches_per_email),
+        "history": FareHistory(store),
+        "stopover_facts": stopover.load_facts(),
+        "visa": VisaChecker(),
+        "country": country,
+        "live": live,
+        "settings": settings,
     }
 
 
@@ -174,7 +189,13 @@ def services(request: Request) -> dict:
 
 async def _run_search(req: SearchRequest, svc: dict) -> SearchResponse:
     try:
-        return await svc["engine"].search(req)
+        resp = await svc["engine"].search(req)
+        if svc.get("live"):
+            try:
+                svc["history"].record(resp, "search")   # every live search teaches us when splices appear
+            except Exception:
+                pass
+        return resp
     except UnknownAirport as e:
         raise HTTPException(status_code=422, detail=f"Unknown airport code: {e.args[0]}")
     except ProviderUnavailable as e:
@@ -298,31 +319,103 @@ async def unlock(req: UnlockRequest, svc: dict = Depends(services)):
         raise HTTPException(status_code=409, detail=str(e))
 
 
+def _trip_view(trip_id: str, svc: dict) -> dict:
+    t = svc["trips"].get(trip_id)
+    try:
+        hub = svc["waypoints"].get_airport(t["hub"])
+        t["stopover"] = stopover.build(
+            t, hub, svc["country"](t["destination"]), svc["visa"],
+            svc["trips"].verified_stops(t["hub"], t.get("nationality")), svc["stopover_facts"],
+            affiliate_id=svc["settings"].hotel_affiliate_id)
+    except (KeyError, UnknownAirport, ValueError):
+        t["stopover"] = None
+    return t
+
+
 @app.get("/api/trips/{trip_id}", response_model=TripView)
 async def trip(trip_id: str, svc: dict = Depends(services)):
-    """The traveller's trip page: transfer steps to check in, credit, and the outcome question."""
+    """The traveller's trip page: stopover kit, flight-change alerts, check-ins, the outcome question."""
     try:
-        return svc["trips"].get(trip_id)
+        return _trip_view(trip_id, svc)
     except TripError as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/trips/{trip_id}/rating", response_model=TripView)
+async def trip_rating(trip_id: str, req: TripRatingRequest, svc: dict = Depends(services)):
+    """How the stop felt (1-5): ground truth for the convenience score."""
+    try:
+        svc["trips"].rate_stop(trip_id, req.rating)
+        return _trip_view(trip_id, svc)
+    except TripError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 422, detail=str(e))
+
+
+@app.post("/api/trips/{trip_id}/email", response_model=TripView)
+async def trip_email(trip_id: str, req: TripEmailRequest, svc: dict = Depends(services)):
+    """Where to send flight-change warnings for this trip."""
+    try:
+        svc["trips"].set_email(trip_id, req.email)
+        return _trip_view(trip_id, svc)
+    except TripError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/watches", response_model=WatchView)
+async def add_watch(req: WatchRequest, svc: dict = Depends(services)):
+    """Price alert: email me when a splice on this route and date saves at least min_saving."""
+    for code in (req.origin, req.destination):
+        try:
+            svc["waypoints"].get_airport(code.upper())
+        except (KeyError, UnknownAirport):
+            raise HTTPException(status_code=422, detail=f"Unknown airport code: {code}")
+    try:
+        return svc["watches"].add(req.email, req.origin, req.destination, req.departure_date, req.min_saving,
+                                  req.passengers, req.checked_bag, req.nationality)
+    except AlertError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.get("/api/watches/{watch_id}", response_model=WatchView)
+async def get_watch(watch_id: str, svc: dict = Depends(services)):
+    try:
+        return svc["watches"].get(watch_id)
+    except AlertError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.post("/api/watches/{watch_id}/stop", response_model=WatchView)
+async def stop_watch(watch_id: str, svc: dict = Depends(services)):
+    try:
+        return svc["watches"].stop(watch_id)
+    except AlertError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/api/fare-history")
+async def fare_history(origin: str = Query(..., min_length=3, max_length=3),
+                       destination: str = Query(..., min_length=3, max_length=3), svc: dict = Depends(services)):
+    """How often, and how far ahead, splices beat the regular fare on a route."""
+    return svc["history"].stats(origin, destination)
 
 
 @app.post("/api/trips/{trip_id}/steps", response_model=TripView)
 async def trip_step(trip_id: str, req: TripStepRequest, svc: dict = Depends(services)):
     """Record a transfer step ("landed", "passport_done", ...) at the time of the tap."""
     try:
-        out = svc["trips"].record_step(trip_id, req.step)
+        svc["trips"].record_step(trip_id, req.step)
     except TripError as e:
         raise HTTPException(status_code=404 if "not found" in str(e) else 409, detail=str(e))
     svc["observed"].invalidate()
-    return out
+    return _trip_view(trip_id, svc)
 
 
 @app.post("/api/trips/{trip_id}/outcome", response_model=TripView)
 async def trip_outcome(trip_id: str, req: TripOutcomeRequest, svc: dict = Depends(services)):
     """The traveller's own answer to "did you make it?". Always wins over inferred outcomes."""
     try:
-        return svc["trips"].report_outcome(trip_id, req.outcome, req.detail, predictions=svc["predictions"])
+        svc["trips"].report_outcome(trip_id, req.outcome, req.detail, predictions=svc["predictions"])
+        return _trip_view(trip_id, svc)
     except TripError as e:
         raise HTTPException(status_code=404 if "not found" in str(e) else 422, detail=str(e))
 

@@ -31,6 +31,8 @@ class FlightStatus:
     status: str                                  # scheduled | departed | arrived | cancelled | diverted | unknown
     actual_arrival: Optional[datetime] = None    # UTC
     actual_departure: Optional[datetime] = None  # UTC
+    scheduled_departure: Optional[datetime] = None   # UTC, the airline's current schedule
+    scheduled_arrival: Optional[datetime] = None     # UTC
 
 
 class FlightStatusProvider:
@@ -99,7 +101,9 @@ class AeroDataBoxStatus(FlightStatusProvider):
             _utc(arr.get("revisedTime")) if status == "arrived" else None)
         actual_dep = _utc(dep.get("runwayTime")) or _utc(dep.get("actualTime")) or (
             _utc(dep.get("revisedTime")) if status in ("departed", "arrived") else None)
-        return FlightStatus(status, actual_arr, actual_dep)
+        return FlightStatus(status, actual_arr, actual_dep,
+                            scheduled_departure=_utc(dep.get("scheduledTime")),
+                            scheduled_arrival=_utc(arr.get("scheduledTime")))
 
 
 def judge(trip: dict, s1: Optional[FlightStatus], s2: Optional[FlightStatus]) -> Optional[tuple]:

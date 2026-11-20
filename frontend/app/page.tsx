@@ -7,6 +7,7 @@ import { RiskNotice } from "@/components/risk-consent";
 import { PriceHints, PricesChecked } from "@/components/price-accuracy";
 import { RoundTripSplits } from "@/components/round-trip-split-card";
 import { RouteMap } from "@/components/results";
+import { WatchForm } from "@/components/watch-form";
 import { getAirport, searchFlights } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { SearchParams } from "@/lib/types";
@@ -210,6 +211,16 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 searchId={outcome.data.meta.search_id}
                 roundTrip={!!outcome.data.trip}
                 showRegular={outcome.data.trip?.verdict === "split" && outcome.data.trip.best_inbound === "one_way"}
+              />
+            )}
+            {!outcome.data.inbound && (
+              <WatchForm
+                origin={query.origin}
+                destination={query.destination}
+                date={query.departure_date}
+                passengers={query.passengers}
+                checkedBag={query.checked_bag}
+                nationality={query.nationality}
               />
             )}
           </div>

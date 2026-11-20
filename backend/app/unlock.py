@@ -94,7 +94,7 @@ class UnlockService:
                     from_country = self.country(arriving_from)
                     result.trip_id = self.trips.create(
                         legs, req.search_id, itin, req.checked_bag, req.nationality, hub_country,
-                        international=from_country is None or from_country != hub_country)
+                        international=from_country is None or from_country != hub_country, email=req.email)
             if key:
                 self._done[key] = result
             return result

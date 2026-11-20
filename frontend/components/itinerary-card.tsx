@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown, Clock, Info, Luggage, MoonStar, Sparkles } from "lucide-react";
 import { CheckoutPanel } from "@/components/checkout-panel";
+import { ConvenienceBadge } from "@/components/convenience-badge";
 import { FlightRow } from "@/components/flight-row";
 import { RiskBadge } from "@/components/risk-badge";
 import { UnlockPanel } from "@/components/unlock-panel";
@@ -76,6 +77,7 @@ export function ItineraryCard({
               <span className="font-mono text-sm font-medium text-muted-foreground">{it.waypoint.iata}</span>
             </h3>
             <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-semibold">{it.stop_label}</span>
+            {it.convenience && <ConvenienceBadge c={it.convenience} />}
             {best && (
               <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2.5 py-0.5 text-xs font-semibold text-ink">
                 <Sparkles className="h-3 w-3" aria-hidden /> Best saving
@@ -169,6 +171,27 @@ export function ItineraryCard({
                     ))}
                   </ul>
                 </div>
+                {it.convenience && (
+                  <div className="sm:col-span-2">
+                    <div className="mb-1 font-semibold">
+                      How easy: {it.convenience.label} ({it.convenience.score}/100)
+                      {it.convenience.saving_per_extra_hour != null && (
+                        <span className="font-normal text-muted-foreground">
+                          {" "}
+                          · you save {money(it.convenience.saving_per_extra_hour, it.currency)} for each extra hour
+                        </span>
+                      )}
+                    </div>
+                    <ul className="space-y-1 text-muted-foreground">
+                      {it.convenience.factors.map((f) => (
+                        <li key={f.label} className="flex justify-between gap-3">
+                          <span>{f.label}</span>
+                          <span className="tabular-nums">−{f.points}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>

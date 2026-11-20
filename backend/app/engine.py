@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import arbitrage, geo, links, pricing, risk, roundtrip, transfer
+from . import convenience, arbitrage, geo, links, pricing, risk, roundtrip, transfer
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -326,6 +326,12 @@ class SplicerEngine:
                 kept = [i for i in itineraries if i.visa.status != VisaStatus.blocked]
                 result.hidden_by_visa = len(itineraries) - len(kept)
                 itineraries = kept
+
+        for it in itineraries:
+            try:
+                it.convenience = self._convenience(it, baseline, req)
+            except Exception:
+                pass    # a display score; never fail a search over it
 
         result.itineraries = arbitrage.rank(itineraries, s.max_itineraries_per_waypoint, s.max_results)
         result.stop_options = arbitrage.stop_options(result.itineraries)
@@ -714,6 +720,13 @@ class SplicerEngine:
     def _min_after(self, baseline_cents: int, origin, dest, currency: str) -> int:
         domestic = origin.country == dest.country
         return pricing.min_after_fee_cents(self.settings, baseline_cents, domestic, self._usd_to(currency))
+
+    def _convenience(self, it: Itinerary, baseline: Optional[FlightOffer], req: SearchRequest):
+        l1, l2 = it.legs[0], it.legs[-1]
+        hub_country = it.waypoint.country
+        arrival_from = self._country(l1.via[-1] if l1.via else l1.origin)
+        return convenience.score(it, baseline, it.waypoint.city, req.checked_bag,
+                                 passport_control=arrival_from is not None and arrival_from != hub_country)
 
     @staticmethod
     def _notices(it: Itinerary, hub: Airport) -> List[str]:

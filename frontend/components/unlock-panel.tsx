@@ -32,6 +32,7 @@ export function UnlockPanel({
   const [agreed, setAgreed] = useState(false);
   const [result, setResult] = useState<UnlockResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
   const attemptKey = useRef<string>("");
 
   async function unlock() {
@@ -49,6 +50,7 @@ export function UnlockPanel({
           search_id: searchId ?? undefined,
           idempotency_key: attemptKey.current,
           ...searchDetails(),
+          ...(email.trim() ? { email: email.trim() } : {}),
         }),
       });
       const json = await res.json();
@@ -117,6 +119,18 @@ export function UnlockPanel({
   return (
     <div className="space-y-2">
       <RiskConsent id={`consent-${itinerary.id}`} checked={agreed} onChange={setAgreed} dark />
+      <label className="block text-[11px] text-white/70" htmlFor={`email-${itinerary.id}`}>
+        Email (optional): we&apos;ll warn you if an airline changes a flight and breaks your connection
+        <input
+          id={`email-${itinerary.id}`}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          placeholder="you@example.com"
+          className="mt-1 h-9 w-full rounded-lg border border-white/20 bg-white/10 px-2.5 text-sm text-white placeholder:text-white/40"
+        />
+      </label>
       <Button onClick={unlock} disabled={busy || !agreed} variant="accent" className="h-12 w-full">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : fee > 0 ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
         {fee > 0 ? `Unlock route · ${money(fee, "USD")}` : "Get booking links"}

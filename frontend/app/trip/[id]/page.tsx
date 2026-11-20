@@ -2,7 +2,18 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
-import { CheckCircle2, Circle, Gift, Loader2, PlaneLanding } from "lucide-react";
+import {
+  AlertTriangle,
+  BedDouble,
+  CheckCircle2,
+  Circle,
+  Gift,
+  ListChecks,
+  Loader2,
+  Mail,
+  PlaneLanding,
+  Star,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { TripOutcome, TripStepName, TripView } from "@/lib/types";
 
@@ -11,6 +22,7 @@ const OUTCOME_CHOICES: { value: TripOutcome; label: string }[] = [
   { value: "missed_connection", label: "No, I missed ticket 2" },
   { value: "ticket1_cancelled", label: "Ticket 1 was cancelled" },
   { value: "ticket2_cancelled", label: "Ticket 2 was cancelled" },
+  { value: "entry_refused", label: "I wasn't allowed into the country at the stop" },
   { value: "other", label: "Something else happened" },
 ];
 
@@ -28,6 +40,7 @@ export default function TripPage() {
   const [trip, setTrip] = useState<TripView | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetch(`/api/trips/${id}`);
@@ -85,6 +98,120 @@ export default function TripPage() {
           {trip.grade ? ` · Grade ${trip.grade}` : ""}
         </p>
       </header>
+
+      {trip.alerts.map((a) => (
+        <section
+          key={a.at}
+          role="alert"
+          className={
+            "space-y-2 rounded-2xl border p-4 " +
+            (a.severity === "broken"
+              ? "border-red-500/40 bg-red-500/5"
+              : a.severity === "tight"
+                ? "border-amber-500/40 bg-amber-500/5"
+                : "")
+          }
+        >
+          <h2 className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4" aria-hidden />
+            {a.severity === "broken"
+              ? "Action needed: your connection no longer works"
+              : a.severity === "tight"
+                ? "Your connection got tighter"
+                : "A flight time changed"}
+          </h2>
+          <p className="text-sm">{a.message}</p>
+          <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {a.options.map((o) => (
+              <li key={o}>{o}</li>
+            ))}
+          </ul>
+        </section>
+      ))}
+
+      {trip.stopover && (
+        <section className="space-y-3 rounded-2xl border p-4">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <BedDouble className="h-4 w-4" aria-hidden />
+            Your stop in {trip.stopover.city}
+            {trip.stopover.kind === "next_day" ? " (overnight)" : ""}
+          </h2>
+          <ol className="space-y-1.5 text-sm">
+            {trip.stopover.timeline.map((t) => (
+              <li key={t.label} className="flex justify-between gap-3">
+                <span>
+                  {t.label}
+                  {t.note && <span className="block text-xs text-muted-foreground">{t.note}</span>}
+                </span>
+                <span className="text-right tabular-nums">{t.at}</span>
+              </li>
+            ))}
+          </ol>
+          <p
+            className={
+              "rounded-xl px-3 py-2 text-sm " +
+              (trip.stopover.entry.status === "ok"
+                ? "bg-green-600/10"
+                : trip.stopover.entry.status === "blocked"
+                  ? "bg-red-500/10"
+                  : "bg-amber-500/10")
+            }
+          >
+            <strong>Entry:</strong> {trip.stopover.entry.note}
+            {trip.stopover.entry.verified && <span className="block text-xs">{trip.stopover.entry.verified}</span>}
+          </p>
+          {trip.stopover.hotel && (
+            <p className="text-sm">
+              {trip.stopover.hotel.advice}{" "}
+              <a href={trip.stopover.hotel.search_url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">
+                Find a hotel near {trip.stopover.hub}
+              </a>
+            </p>
+          )}
+          {trip.stopover.bags && <p className="text-sm text-muted-foreground">{trip.stopover.bags}</p>}
+          <div>
+            <h3 className="mb-1 flex items-center gap-2 text-sm font-semibold">
+              <ListChecks className="h-4 w-4" aria-hidden /> Before you go
+            </h3>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+              {trip.stopover.checklist.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
+      {!trip.has_email && (
+        <section className="space-y-2 rounded-2xl border p-4">
+          <h2 className="flex items-center gap-2 font-semibold">
+            <Mail className="h-4 w-4" aria-hidden /> Get warned if a flight changes
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            The two airlines don&apos;t know about each other. If one moves its flight and breaks your connection,
+            we&apos;ll email you with what to do.
+          </p>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              post("email", { email }, "email");
+            }}
+          >
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+              className="h-9 flex-1 rounded-lg border bg-background px-2.5 text-sm"
+            />
+            <Button size="sm" type="submit" disabled={busy !== null}>
+              {busy === "email" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Warn me"}
+            </Button>
+          </form>
+        </section>
+      )}
 
       <section className="space-y-3 rounded-2xl border p-4">
         <div className="flex items-center gap-2">
@@ -150,6 +277,32 @@ export default function TripPage() {
               ))}
             </div>
           )}
+        </section>
+      )}
+
+      {(trip.ask_outcome || trip.outcome_source === "traveller") && (
+        <section className="space-y-2 rounded-2xl border p-4">
+          <h2 className="font-semibold">How easy was your stop in {trip.hub}?</h2>
+          <div className="flex gap-1" role="radiogroup" aria-label="Rate your stop from 1 to 5">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                role="radio"
+                aria-checked={trip.stop_rating === n}
+                aria-label={`${n} of 5`}
+                disabled={busy !== null}
+                onClick={() => post("rating", { rating: n }, `rate${n}`)}
+                className="rounded p-1 hover:bg-muted"
+              >
+                <Star
+                  className={"h-6 w-6 " + ((trip.stop_rating ?? 0) >= n ? "fill-amber-400 text-amber-400" : "text-muted-foreground")}
+                  aria-hidden
+                />
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">1 = awful, 5 = easy. It helps us tell future travellers what to expect.</p>
         </section>
       )}
 

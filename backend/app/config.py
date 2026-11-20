@@ -134,6 +134,16 @@ class Settings:
     aerodatabox_api_key: Optional[str] = None   # flight status for the outcome checker
     checkin_credit_usd: float = 5.0             # credit for recording 3+ transfer steps on a trip
 
+    # Alerts, flight-change warnings, stopover kit
+    resend_api_key: Optional[str] = None        # email; without it messages wait in the outbox table
+    email_from: str = "Splicer <alerts@splicer.ai>"
+    public_url: str = "http://localhost:3000"   # links in emails
+    alert_request_budget: int = 300             # paid flight searches per price-alert run
+    alert_requests_per_check: int = 30          # lean search per watched route
+    alert_max_watches_per_email: int = 5
+    schedule_check_days: int = 60               # watch booked flights this many days ahead
+    hotel_affiliate_id: Optional[str] = None    # Booking.com aid for stopover hotel links
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
@@ -172,6 +182,14 @@ def get_settings() -> Settings:
         open_meteo_api_key=os.environ.get("OPEN_METEO_API_KEY") or None,
         aerodatabox_api_key=os.environ.get("AERODATABOX_API_KEY") or None,
         checkin_credit_usd=_float("SPLICER_CHECKIN_CREDIT_USD", 5.0),
+        resend_api_key=os.environ.get("RESEND_API_KEY") or None,
+        email_from=os.environ.get("SPLICER_EMAIL_FROM", "Splicer <alerts@splicer.ai>"),
+        public_url=os.environ.get("SPLICER_PUBLIC_URL", "http://localhost:3000").rstrip("/"),
+        alert_request_budget=_int("SPLICER_ALERT_REQUEST_BUDGET", 300),
+        alert_requests_per_check=_int("SPLICER_ALERT_REQUESTS_PER_CHECK", 30),
+        alert_max_watches_per_email=_int("SPLICER_ALERT_MAX_WATCHES", 5),
+        schedule_check_days=_int("SPLICER_SCHEDULE_CHECK_DAYS", 60),
+        hotel_affiliate_id=os.environ.get("SPLICER_HOTEL_AFFILIATE_ID") or None,
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),
         max_detour_ratio=_float("SPLICER_MAX_DETOUR_RATIO", 1.40),

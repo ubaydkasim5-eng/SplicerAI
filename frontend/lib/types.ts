@@ -105,6 +105,17 @@ export interface Itinerary {
   notices: string[];
   /** Return searches: savings above are whole-trip figures. */
   trip: TripContext | null;
+  convenience?: ConvenienceScore | null;
+}
+
+/** How much hassle a splice adds vs the regular ticket (backend app/convenience.py). */
+export interface ConvenienceScore {
+  score: number;
+  label: "Easy" | "Manageable" | "Tiring" | "Hard";
+  extra_minutes: number;
+  saving_per_extra_hour: number | null;
+  factors: { label: string; points: number }[];
+  model: string;
 }
 
 export interface TripContext {
@@ -272,7 +283,47 @@ export interface UnlockResult {
 }
 
 export type TripStepName = "landed" | "passport_done" | "bags_done" | "at_departures" | "through_security";
-export type TripOutcome = "completed" | "missed_connection" | "ticket1_cancelled" | "ticket2_cancelled" | "other";
+export type TripOutcome =
+  | "completed"
+  | "missed_connection"
+  | "ticket1_cancelled"
+  | "ticket2_cancelled"
+  | "entry_refused"
+  | "other";
+
+export interface TripAlert {
+  at: number;
+  severity: "broken" | "tight" | "changed";
+  kind: string;
+  message: string;
+  options: string[];
+}
+
+export interface StopoverKit {
+  kind: "same_day" | "overnight_airport" | "next_day";
+  hub: string;
+  city: string;
+  nights: number;
+  free_minutes: number;
+  entry: { status: string; note: string; verified?: string };
+  timeline: { label: string; at: string; note?: string }[];
+  hotel: { advice: string; nights: number; search_url: string } | null;
+  bags: string | null;
+  facts: Record<string, string> | null;
+  checklist: string[];
+}
+
+export interface WatchView {
+  id: string;
+  origin: string;
+  destination: string;
+  depart_on: string;
+  min_saving: number;
+  active: boolean;
+  checks: number;
+  alerts_sent: number;
+  last_saving: number | null;
+}
 
 export interface TripLeg {
   id: string;
@@ -303,6 +354,12 @@ export interface TripView {
   outcome: TripOutcome | null;
   outcome_source: string | null;
   ask_outcome: boolean;
+  nationality: string | null;
+  international: boolean;
+  has_email: boolean;
+  stop_rating: number | null;
+  alerts: TripAlert[];
+  stopover: StopoverKit | null;
 }
 
 /** Two regular round trips: home ⇄ hub, and hub ⇄ destination inside it. */

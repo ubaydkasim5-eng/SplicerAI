@@ -217,6 +217,22 @@ class Itinerary(BaseModel):
     # direct_price / net_savings / savings_pct / savings_after_fee are whole-trip
     # figures measured against the cheapest regular way to do the trip.
     trip: Optional["TripContext"] = None
+    convenience: Optional["ConvenienceScore"] = None
+
+
+class ConvenienceFactor(BaseModel):
+    label: str
+    points: int                  # taken off 100
+
+
+class ConvenienceScore(BaseModel):
+    """How much hassle a splice adds vs the regular ticket (see app/convenience.py)."""
+    score: int                   # 0 (hardest) .. 100 (as easy as the regular ticket)
+    label: str                   # Easy | Manageable | Tiring | Hard
+    extra_minutes: int           # total trip time minus the regular ticket's
+    saving_per_extra_hour: Optional[float] = None   # net savings / extra hours, when 30+ min extra
+    factors: List[ConvenienceFactor] = []
+    model: str = "convenience-v1"
 
 
 class TripContext(BaseModel):
@@ -415,6 +431,7 @@ class UnlockRequest(BaseModel):
     # Same as the search: used for the trip's transfer check-ins (citizen or visitor lane).
     checked_bag: bool = False
     nationality: Optional[str] = Field(None, min_length=2, max_length=2)
+    email: Optional[str] = Field(None, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)  # flight-change alerts
 
 
 class BookingLink(BaseModel):
@@ -461,6 +478,51 @@ class TripView(BaseModel):
     outcome: Optional[str] = None
     outcome_source: Optional[str] = None
     ask_outcome: bool = False
+    nationality: Optional[str] = None
+    international: bool = True
+    has_email: bool = False
+    stop_rating: Optional[int] = None        # 1..5, how the stop felt
+    alerts: List["TripAlert"] = []           # flight changes found by the watcher, newest first
+    stopover: Optional[dict] = None          # stopover kit (app/stopover.py)
+
+
+class TripAlert(BaseModel):
+    at: float
+    severity: str                            # broken | tight | changed
+    kind: str
+    message: str
+    options: List[str] = []
+
+
+class TripRatingRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+
+
+class TripEmailRequest(BaseModel):
+    email: str = Field(..., pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+
+
+class WatchRequest(BaseModel):
+    email: str = Field(..., pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    origin: str = Field(..., min_length=3, max_length=3)
+    destination: str = Field(..., min_length=3, max_length=3)
+    departure_date: date
+    min_saving: float = Field(100, ge=10, le=5000)
+    passengers: int = Field(1, ge=1, le=9)
+    checked_bag: bool = False
+    nationality: Optional[str] = Field(None, min_length=2, max_length=2)
+
+
+class WatchView(BaseModel):
+    id: str
+    origin: str
+    destination: str
+    depart_on: date
+    min_saving: float
+    active: bool
+    checks: int = 0
+    alerts_sent: int = 0
+    last_saving: Optional[float] = None
 
 
 class TripStepRequest(BaseModel):
@@ -479,3 +541,4 @@ RoundTripSplice.model_rebuild()
 TripSummary.model_rebuild()
 DirectionResult.model_rebuild()
 SearchResponse.model_rebuild()
+TripView.model_rebuild()

@@ -35,7 +35,7 @@ STEP_LABELS = {
     "at_departures": "At departures / check-in",
     "through_security": "Through security",
 }
-OUTCOMES = ("completed", "missed_connection", "ticket1_cancelled", "ticket2_cancelled", "other")
+OUTCOMES = ("completed", "missed_connection", "ticket1_cancelled", "ticket2_cancelled", "entry_refused", "other")
 CREDIT_MIN_STEPS = 3
 MIN_OBSERVED = 5           # trips per airport before observed times are used
 MAX_STEP_MINUTES = 240     # longer gaps are someone forgetting to tap, not a queue
@@ -73,7 +73,20 @@ CREATE TABLE IF NOT EXISTS trip_events (
     ts         REAL NOT NULL,              -- when the traveller tapped (unix seconds, UTC)
     PRIMARY KEY (trip_id, step)
 );
+CREATE TABLE IF NOT EXISTS trip_alerts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    trip_id      TEXT NOT NULL,
+    ts           REAL NOT NULL,
+    severity     TEXT NOT NULL,              -- broken | tight | changed
+    kind         TEXT NOT NULL,              -- schedule_change | ticket1_cancelled | ticket2_cancelled
+    fingerprint  TEXT NOT NULL,              -- the situation; never alerted twice
+    message      TEXT NOT NULL,
+    options_json TEXT NOT NULL,
+    UNIQUE (trip_id, fingerprint)
+);
 """
+# Columns added after the first release; added to existing databases on start.
+_ADDED_COLUMNS = (("email", "TEXT"), ("stop_rating", "INTEGER"))
 
 
 class TripError(Exception):
@@ -90,11 +103,16 @@ class TripLog:
         self.credit_cents = credit_cents
         with store._lock:
             store._conn.executescript(_SCHEMA)
+            have = {c[1] for c in store._conn.execute("PRAGMA table_info(trips)")}
+            for col, kind in _ADDED_COLUMNS:
+                if col not in have:
+                    store._conn.execute(f"ALTER TABLE trips ADD COLUMN {col} {kind}")
 
     # ------------------------------------------------------------- create / read
 
     def create(self, legs, search_id: Optional[str], itinerary_id: str, checked_bag: bool,
-               nationality: Optional[str], hub_country: Optional[str], international: bool = True) -> str:
+               nationality: Optional[str], hub_country: Optional[str], international: bool = True,
+               email: Optional[str] = None) -> str:
         """A trip for an unlocked splice. Grade and transfer time come from the prediction shown."""
         tid = secrets.token_urlsafe(9)
         l1, l2 = legs[0], legs[-1]
@@ -116,6 +134,8 @@ class TripLog:
             (tid, time.time(), search_id, itinerary_id, l1.origin, l1.destination, l2.destination, legs_json,
              _iso(l1.arrives_at), _iso(l2.departs_at), 1 if checked_bag else 0, 1 if international else 0,
              (nationality or "").upper() or None, group, grade, transfer_minutes))
+        if email:
+            self.store.execute("UPDATE trips SET email=? WHERE id=?", (email.strip().lower(), tid))
         return tid
 
     def _row(self, trip_id: str) -> dict:
@@ -140,6 +160,9 @@ class TripLog:
             "outcome": t["outcome"], "outcome_source": t["outcome_source"],
             "ask_outcome": t["outcome_source"] != "traveller"
                            and time.time() > datetime.fromisoformat(t["leg2_departs_utc"]).timestamp(),
+            "nationality": t["nationality"], "international": bool(t["international"]),
+            "has_email": bool(t.get("email")), "stop_rating": t.get("stop_rating"),
+            "alerts": self.alerts(trip_id),
         }
 
     # ------------------------------------------------------------- check-ins
@@ -179,6 +202,54 @@ class TripLog:
         if predictions is not None:
             predictions.record_outcome(t["itinerary_id"], outcome, f"{source}: {detail or ''}".strip(": "))
         return self.get(trip_id)
+
+    def rate_stop(self, trip_id: str, rating: int) -> dict:
+        """How the stop felt, 1 (awful) to 5 (easy): the ground truth for the convenience score."""
+        if not 1 <= rating <= 5:
+            raise TripError("Rating must be 1 to 5")
+        self._row(trip_id)
+        self.store.execute("UPDATE trips SET stop_rating=? WHERE id=?", (rating, trip_id))
+        return self.get(trip_id)
+
+    def set_email(self, trip_id: str, email: str) -> dict:
+        self._row(trip_id)
+        self.store.execute("UPDATE trips SET email=? WHERE id=?", (email.strip().lower(), trip_id))
+        return self.get(trip_id)
+
+    # ------------------------------------------------------------- flight-change alerts
+
+    def all_rows(self) -> List[dict]:
+        cols = [c[1] for c in self.store.execute("PRAGMA table_info(trips)")]
+        return [dict(zip(cols, r)) for r in self.store.execute("SELECT * FROM trips")]
+
+    def has_alert(self, trip_id: str, fingerprint: str) -> bool:
+        return bool(self.store.execute("SELECT 1 FROM trip_alerts WHERE trip_id=? AND fingerprint=?",
+                                       (trip_id, fingerprint)))
+
+    def add_alert(self, trip_id: str, severity: str, kind: str, fingerprint: str, message: str,
+                  options: List[str]) -> None:
+        self.store.execute(
+            "INSERT OR IGNORE INTO trip_alerts (trip_id, ts, severity, kind, fingerprint, message, options_json) "
+            "VALUES (?,?,?,?,?,?,?)", (trip_id, time.time(), severity, kind, fingerprint, message,
+                                       json.dumps(options)))
+
+    def alerts(self, trip_id: str) -> List[dict]:
+        rows = self.store.execute("SELECT ts, severity, kind, message, options_json FROM trip_alerts "
+                                  "WHERE trip_id=? ORDER BY id DESC", (trip_id,))
+        return [{"at": r[0], "severity": r[1], "kind": r[2], "message": r[3], "options": json.loads(r[4])}
+                for r in rows]
+
+    # ------------------------------------------------------------- stopover kit inputs
+
+    def verified_stops(self, hub: str, nationality: Optional[str]) -> dict:
+        """How many Splicer travellers with this passport got through this stop, and how many were refused."""
+        if not nationality:
+            return {"completed": 0, "entry_refused": 0}
+        rows = self.store.execute(
+            "SELECT outcome, COUNT(*) FROM trips WHERE hub=? AND nationality=? AND outcome IS NOT NULL "
+            "GROUP BY outcome", (hub.upper(), nationality.upper()))
+        d = dict(rows)
+        return {"completed": d.get("completed", 0), "entry_refused": d.get("entry_refused", 0)}
 
     def awaiting_outcome(self, now: Optional[float] = None, settle_hours: float = 3) -> List[dict]:
         """Trips whose ticket 2 left at least `settle_hours` ago with no traveller answer."""
