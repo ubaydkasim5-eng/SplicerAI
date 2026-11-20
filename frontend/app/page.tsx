@@ -110,7 +110,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
         <header className={cn("container", query ? "pt-2" : "pt-10 sm:pt-16")}>
           {query ? (
             <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-              Two tickets can cost <span className="text-brand">less than one.</span>
+              More Flights, <span className="whitespace-nowrap text-brand">Less Price.</span>
             </h1>
           ) : (
             <div className="max-w-3xl">
@@ -118,7 +118,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
                 <span className="h-1.5 w-1.5 rounded-full bg-brand" /> Self-transfer fares, with the risk scored up front
               </p>
               <h1 className="font-display text-5xl font-bold leading-[0.95] tracking-tight sm:text-7xl">
-                Two tickets can cost <span className="text-brand">less than one.</span>
+                More Flights, <span className="whitespace-nowrap text-brand">Less Price.</span>
               </h1>
               <p className="mt-6 max-w-xl text-lg text-white/70">
                 We find the airport along your route where splitting the trip into two separate tickets beats the
