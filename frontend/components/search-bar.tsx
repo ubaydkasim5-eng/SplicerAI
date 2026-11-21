@@ -9,6 +9,12 @@ import { COUNTRIES } from "@/lib/countries";
 import { cn } from "@/lib/utils";
 import type { Airport, SearchParams } from "@/lib/types";
 
+const FLEX_CHOICES = [
+  { value: 0, label: "Exact" },
+  { value: 1, label: "±1 day" },
+  { value: 2, label: "±2 days" },
+];
+
 const STOP_CHOICES = [
   { value: "any", label: "Any" },
   { value: "0", label: "Same day" },
@@ -35,6 +41,7 @@ export function SearchBar({
   const [stop, setStop] = useState(initial.stop_nights?.length === 1 ? String(initial.stop_nights[0]) : "any");
   const [nationality, setNationality] = useState(initial.nationality ?? "");
   const [bag, setBag] = useState(!!initial.checked_bag);
+  const [flex, setFlex] = useState(initial.flex_days ?? 0);
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
@@ -58,6 +65,7 @@ export function SearchBar({
     if (stop !== "any") qs.set("stop", stop);
     if (nationality) qs.set("nationality", nationality);
     if (bag) qs.set("bag", "1");
+    if (flex) qs.set("flex", String(flex));
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
@@ -125,8 +133,8 @@ export function SearchBar({
         </div>
       </div>
 
-      <div className="mt-2 grid gap-2 lg:grid-cols-[auto_1fr_auto] lg:items-stretch">
-        <div className="grid grid-cols-[auto_1fr] gap-2 sm:grid-cols-[auto_auto_1fr]">
+      <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-[auto_auto_1fr_auto] lg:items-stretch">
+        <div className="grid grid-cols-[auto_1fr] gap-2 sm:col-span-2 sm:grid-cols-[auto_auto_1fr] lg:col-span-1">
           <div className="field">
             <span className="field-label" id="pax-label">
               Travellers
@@ -201,6 +209,30 @@ export function SearchBar({
         </div>
 
         <fieldset className="field min-w-0">
+          <legend className="sr-only">Flexible dates</legend>
+          <span className="field-label" aria-hidden>
+            Dates
+          </span>
+          <div className="mt-1 flex gap-1 overflow-x-auto" role="radiogroup" aria-label="Flexible dates">
+            {FLEX_CHOICES.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                role="radio"
+                aria-checked={flex === c.value}
+                onClick={() => setFlex(c.value)}
+                className={cn(
+                  "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
+                  flex === c.value ? "bg-ink text-brand" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="field min-w-0">
           <legend className="sr-only">How long to stop in between</legend>
           <span className="field-label" aria-hidden>
             Stop in between
@@ -224,7 +256,7 @@ export function SearchBar({
           </div>
         </fieldset>
 
-        <Button type="submit" variant="accent" size="lg" disabled={pending} className="h-auto min-h-14 rounded-2xl lg:px-8">
+        <Button type="submit" variant="accent" size="lg" disabled={pending} className="h-auto min-h-14 rounded-2xl sm:col-span-2 lg:col-span-1 lg:px-8">
           {pending ? <Loader2 className="h-5 w-5 animate-spin" /> : null}
           {pending ? "Searching…" : "Find savings"}
           {!pending && <ArrowRight className="h-5 w-5" aria-hidden />}

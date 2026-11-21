@@ -544,3 +544,16 @@ def test_no_split_still_offers_the_regular_ticket_with_links_and_alternatives():
 
     res = asyncio.run(_mock_engine().search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
     assert res.outbound.baseline_links and res.outbound.baseline_links[0].provider_name == "Google Flights"
+
+
+def test_fare_grid_costs_one_request_per_trip_length_not_one_per_cell():
+    eng = _mock_engine()
+    one_way = asyncio.run(eng.fare_grid(SearchRequest(origin="ORD", destination="FRA", departure_date=DAY, flex_days=2)))
+    assert len(one_way.cells) == 5 and one_way.requests == 1 and one_way.return_dates == []
+    rt = asyncio.run(eng.fare_grid(SearchRequest(origin="ORD", destination="FRA", departure_date=DAY,
+                                                 return_date=DAY + timedelta(days=14), flex_days=1)))
+    assert len(rt.departure_dates) == 3 and len(rt.return_dates) == 3
+    assert len(rt.cells) == 9 and rt.requests == 5                    # trip lengths 12..16 days
+    assert rt.cheapest.price == min(c.price for c in rt.cells if c.price is not None)
+    assert {(c.departure_date, c.return_date) for c in rt.cells} == {
+        (d, r) for d in rt.departure_dates for r in rt.return_dates}

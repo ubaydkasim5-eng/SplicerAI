@@ -31,6 +31,7 @@ from .models import (
     UnlockRequest,
     UnlockResult,
     QuickFares,
+    FareGrid,
 )
 from .providers.flights import (DuffelFlightProvider, FlightProvider, IgnavFlightProvider, MockFlightProvider,
                                ProviderUnavailable)
@@ -266,6 +267,17 @@ async def airports(
 @app.post("/api/search", response_model=SearchResponse)
 async def search_post(req: SearchRequest, svc: dict = Depends(services)):
     return await _run_search(req, svc)
+
+
+@app.post("/api/grid", response_model=FareGrid)
+async def fare_grid(req: SearchRequest, svc: dict = Depends(services)):
+    """Regular fares for nearby dates (flexible-dates grid). A handful of requests, not a search per cell."""
+    try:
+        return await svc["engine"].fare_grid(req)
+    except UnknownAirport as e:
+        raise HTTPException(status_code=422, detail=f"Unknown airport code: {e.args[0]}")
+    except ProviderUnavailable as e:
+        raise HTTPException(status_code=503, detail=f"Live prices are unavailable: {e.args[0]}")
 
 
 @app.post("/api/regular", response_model=QuickFares)

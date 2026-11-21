@@ -9,10 +9,11 @@ import { PriceHints, PricesChecked } from "@/components/price-accuracy";
 import { RoundTripSplits } from "@/components/round-trip-split-card";
 import { RouteMap } from "@/components/results";
 import { Searching } from "@/components/searching";
+import { FareGridView, FareGridLoading } from "@/components/fare-grid";
 import { WatchForm } from "@/components/watch-form";
-import { getAirport, regularFares, searchFlights, type SearchOutcome } from "@/lib/api";
+import { fareGrid, getAirport, regularFares, searchFlights, type SearchOutcome } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { Airport, QuickFares, SearchParams } from "@/lib/types";
+import type { Airport, FareGrid, QuickFares, SearchParams } from "@/lib/types";
 
 type RawParams = Record<string, string | string[] | undefined>;
 
@@ -41,6 +42,7 @@ function parse(sp: RawParams): SearchParams | null {
     nationality: nat && /^[A-Z]{2}$/.test(nat) ? nat : undefined,
     stop_nights: stop.length ? stop : undefined,
     checked_bag: first(sp.bag) === "1",
+    flex_days: Math.min(2, Math.max(0, Number.parseInt(first(sp.flex) ?? "0", 10) || 0)),
   };
 }
 
@@ -80,6 +82,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
   const startedAt = Date.now();
   const quick = query ? regularFares(query) : null;
   const full = query ? searchFlights(query) : null;
+  const grid = query?.flex_days ? fareGrid(query) : null;
   const [origin, destination] = await Promise.all([
     query ? getAirport(query.origin) : null,
     query ? getAirport(query.destination) : null,
@@ -136,6 +139,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<Raw
           initialAirports={{ origin, destination }}
           minDate={today}
         />
+
+        {query && grid && (
+          <Suspense key={`grid-${JSON.stringify(query)}`} fallback={<FareGridLoading roundTrip={!!query.return_date} />}>
+            <GridSection grid={grid} query={query} />
+          </Suspense>
+        )}
 
         {query && (
           <Suspense
@@ -344,4 +353,11 @@ async function Results({ outcome: pending, query }: { outcome: Promise<SearchOut
 
     </>
   );
+}
+
+/** The flexible-dates grid: arrives in a few seconds, independently of the split search. */
+async function GridSection({ grid, query }: { grid: Promise<FareGrid | null>; query: SearchParams }) {
+  const g = await grid;
+  if (!g || !g.cells.length) return null;
+  return <FareGridView grid={g} query={query} />;
 }

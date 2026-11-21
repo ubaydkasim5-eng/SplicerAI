@@ -293,6 +293,23 @@ export interface SearchParams {
   stop_nights?: number[];
   /** Price every ticket with one checked bag per traveller. */
   checked_bag?: boolean;
+  /** Flexible dates: show a grid of regular fares for +/- this many days. */
+  flex_days?: number;
+}
+
+export interface GridCell {
+  departure_date: string;
+  return_date: string | null;
+  price: number | null;
+  currency: string;
+}
+
+export interface FareGrid {
+  departure_dates: string[];
+  return_dates: string[];
+  cells: GridCell[];
+  cheapest: GridCell | null;
+  requests: number;
 }
 
 export interface BookingLink {

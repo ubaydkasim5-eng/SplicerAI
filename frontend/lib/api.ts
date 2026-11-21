@@ -1,5 +1,5 @@
 import "server-only";
-import type { Airport, QuickFares, SearchParams, SearchResponse } from "./types";
+import type { Airport, FareGrid, QuickFares, SearchParams, SearchResponse } from "./types";
 
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://127.0.0.1:8000";
 
@@ -23,7 +23,23 @@ function requestBody(params: SearchParams) {
   if (!params.nationality) delete body.nationality;
   if (!params.stop_nights?.length) delete body.stop_nights;
   if (!params.checked_bag) delete body.checked_bag;
+  if (!params.flex_days) delete body.flex_days;
   return body;
+}
+
+/** Regular fares for nearby dates (flexible-dates grid): a few requests, not a search per cell. */
+export async function fareGrid(params: SearchParams): Promise<FareGrid | null> {
+  try {
+    const res = await fetch(`${BACKEND_URL}/api/grid`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(requestBody(params)),
+      cache: "no-store",
+    });
+    return res.ok ? ((await res.json()) as FareGrid) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The regular fares only: arrives in a few seconds, shown while the split search runs. */

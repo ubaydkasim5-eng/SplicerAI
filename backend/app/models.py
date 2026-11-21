@@ -20,6 +20,8 @@ class SearchRequest(BaseModel):
     passengers: int = Field(1, ge=1, le=9)
     # Price every ticket with one checked bag per traveller, so splits compare fairly.
     checked_bag: bool = False
+    # Flexible dates: show a grid of regular fares for +/- this many days (0 = exact dates only).
+    flex_days: int = Field(0, ge=0, le=3)
     # ISO-2 passport country; enables the visa screen at the split point.
     nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
@@ -379,6 +381,22 @@ class DirectionResult(BaseModel):
     stop_options: List[StopOption] = []
     provider_requests: int = 0               # paid live searches spent on this direction
     hidden_by_visa: int = 0
+
+
+class GridCell(BaseModel):
+    departure_date: date
+    return_date: Optional[date] = None
+    price: Optional[float] = None         # cheapest regular fare, whole trip, all travellers
+    currency: str = "USD"
+
+
+class FareGrid(BaseModel):
+    """Regular fares around the chosen dates, like a flight site's date grid."""
+    departure_dates: List[date]
+    return_dates: List[date] = []         # empty for one-way
+    cells: List[GridCell]
+    cheapest: Optional[GridCell] = None
+    requests: int = 0
 
 
 class QuickFares(BaseModel):

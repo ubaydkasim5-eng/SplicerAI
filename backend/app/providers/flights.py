@@ -5,6 +5,7 @@ flights) so the whole engine runs offline. DuffelFlightProvider talks to the
 Duffel API and is selected automatically when DUFFEL_API_TOKEN is set.
 """
 import asyncio
+from dataclasses import dataclass
 import contextvars
 import os
 import hashlib
@@ -25,6 +26,15 @@ REQUEST_COUNTER: contextvars.ContextVar = contextvars.ContextVar("splicer_reques
 # Checked bags for the whole party (0 = no preference). Set once per search, read by providers.
 CHECKED_BAGS: contextvars.ContextVar = contextvars.ContextVar("splicer_checked_bags", default=0)
 MOCK_BAG_USD = 45   # simulated checked-bag fee per traveller per ticket
+
+
+@dataclass(frozen=True)
+class DateFare:
+    """One cell of a fare calendar: the cheapest regular fare for a departure (and return) date."""
+    departure_date: date
+    return_date: Optional[date]
+    price_cents: Optional[int]      # None = checked, no fare found
+    currency: str = "USD"
 
 
 class ProviderUnavailable(Exception):
@@ -152,6 +162,36 @@ class FlightProvider:
     supports_round_trip = False
 
     async def _search_round_trip(self, origin, destination, out, back, passengers, max_connections) -> List[TripFare]:
+        return []
+
+    async def cheapest_dates(
+        self, origin: str, destination: str, start: date, end: date, stay_days: Optional[int] = None,
+        passengers: int = 1, max_connections: int = 1,
+    ) -> List[DateFare]:
+        """Cheapest regular fare for each departure date in [start, end] (round trip when stay_days
+        is set: return = departure + stay_days). One paid request for the whole window."""
+        key = ("cal", origin, destination, start, end, stay_days, passengers, max_connections, CHECKED_BAGS.get())
+        hit = self._cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        if not self.supports_calendar:
+            return []
+        if key not in self._inflight:
+            self.total_requests += 1
+            counter = REQUEST_COUNTER.get()
+            if counter is not None:
+                counter[0] += 1
+
+        async def fetch():
+            rows = await self._cheapest_dates(origin, destination, start, end, stay_days, passengers, max_connections)
+            self._cache[key] = (time.monotonic() + self._cache_ttl, rows)
+            return rows
+
+        return await self._shared(key, fetch)
+
+    supports_calendar = False
+
+    async def _cheapest_dates(self, origin, destination, start, end, stay_days, passengers, max_connections):
         return []
 
     async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
@@ -299,6 +339,31 @@ class MockFlightProvider(FlightProvider):
                 currency=o.currency, outbound=o, inbound=b, source=self.name,
             ))
         return fares
+
+    supports_calendar = True
+
+    async def _cheapest_dates(self, origin, destination, start, end, stay_days, passengers, max_connections):
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        delay, self.delay = self.delay, 0          # one request's latency for the whole window
+        try:
+            out = []
+            d = start
+            while d <= end:
+                there = await self._search(origin, destination, d, passengers, max_connections)
+                ret = d + timedelta(days=stay_days) if stay_days is not None else None
+                price = min((o.price_cents for o in there), default=None)
+                if ret is not None and price is not None:
+                    home = await self._search(destination, origin, ret, passengers, max_connections)
+                    back = min((o.price_cents for o in home), default=None)
+                    lo, hi = sorted((origin, destination))
+                    # Same 0.70-1.00 round-trip discount the mock applies elsewhere.
+                    price = None if back is None else int((price + back) * (0.70 + 0.30 * _unit("rt", lo, hi, d, ret, 0)))
+                out.append(DateFare(d, ret, price, "USD"))
+                d += timedelta(days=1)
+            return out
+        finally:
+            self.delay = delay
 
     _MOCK_HUBS = ["ORD", "DFW", "ATL", "DEN", "LHR", "FRA", "AMS", "IST", "DXB", "DOH", "SIN", "HKG"]
 
@@ -712,6 +777,38 @@ class IgnavFlightProvider(FlightProvider):
                 ))
         fares.sort(key=lambda f: f.price_cents)     # cheapest first, before trimming
         return fares[:60]
+
+    supports_calendar = True
+
+    async def _cheapest_dates(self, origin, destination, start, end, stay_days, passengers, max_connections):
+        body = {
+            "origin": origin, "destination": destination,
+            "departure_date_range": {"start": start.isoformat(), "end": end.isoformat()},
+            "adults": passengers, "cabin_class": "economy", "max_stops": max_connections, "market": self.market,
+        }
+        if stay_days is not None:
+            body["stay_days"] = stay_days
+        if CHECKED_BAGS.get():
+            body["checked_bags"] = CHECKED_BAGS.get()
+        try:
+            r = await self.client.post("/api/fares/cheapest-dates", json=body)
+            self._check_account(r)
+            r.raise_for_status()
+        except httpx.HTTPError:
+            return []
+        out = []
+        for row in r.json().get("dates", []):
+            try:
+                price = row.get("price") or None
+                out.append(DateFare(
+                    departure_date=date.fromisoformat(row["departure_date"][:10]),
+                    return_date=date.fromisoformat(row["return_date"][:10]) if row.get("return_date") else None,
+                    price_cents=int(round(float(price["amount"]) * 100)) if price else None,
+                    currency=(price or {}).get("currency", "USD"),
+                ))
+            except (KeyError, ValueError, TypeError):
+                continue
+        return out
 
     async def booking_links(self, offer_id: str) -> List[dict]:
         _, extra = self.offers.get(offer_id)

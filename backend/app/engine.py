@@ -36,6 +36,8 @@ from .models import (
     PriceHint,
     RegularOption,
     QuickFares,
+    FareGrid,
+    GridCell,
 )
 from .planner import Candidate, Pass1Planner
 from .providers.flights import CHECKED_BAGS, REQUEST_COUNTER, FlightProvider
@@ -263,6 +265,47 @@ class SplicerEngine:
             add("Fastest", fastest)
         add("Next cheapest", next((f for f in rest if (f.flight_number, f.departs_at) not in taken), None))
         return out[:3]
+
+    async def fare_grid(self, req: SearchRequest) -> FareGrid:
+        """Cheapest regular fare for every date combination within +/- flex_days.
+
+        One calendar request covers every departure date for one trip length, so a one-way
+        grid is 1 request and a round-trip grid is one per trip length (5 for +/-1, 9 for +/-2).
+        """
+        f = max(1, req.flex_days)
+        CHECKED_BAGS.set(req.passengers if req.checked_bag else 0)
+        counter = [0]
+        REQUEST_COUNTER.set(counter)
+        s = self.settings
+        d0, r0 = req.departure_date, req.return_date
+        start, end = d0 - timedelta(days=f), d0 + timedelta(days=f)
+        today = date.today()
+        start = max(start, today)
+        deps = [start + timedelta(days=i) for i in range((end - start).days + 1)]
+
+        def cal(stay):
+            return self._bounded(self.flights.cheapest_dates(
+                req.origin, req.destination, start, end, stay, req.passengers, s.baseline_max_connections),
+                s.baseline_deadline_seconds, [])
+
+        if r0 is None:
+            rows = await cal(None)
+            rets: List[date] = []
+        else:
+            rets = [r0 + timedelta(days=i) for i in range(-f, f + 1)]
+            stays = sorted({(r - d).days for d in deps for r in rets if (r - d).days >= 0})
+            got = await asyncio.gather(*(cal(st) for st in stays))
+            rows = [row for g in got for row in g if row.return_date in rets]
+        cells = [
+            GridCell(departure_date=row.departure_date, return_date=row.return_date,
+                     price=None if row.price_cents is None else row.price_cents / 100, currency=row.currency)
+            for row in rows if row.departure_date in deps
+        ]
+        priced = [c for c in cells if c.price is not None]
+        return FareGrid(
+            departure_dates=deps, return_dates=rets, cells=cells,
+            cheapest=min(priced, key=lambda c: c.price) if priced else None, requests=counter[0],
+        )
 
     async def regular_fares(self, req: SearchRequest) -> QuickFares:
         """Just the regular fares, as fast as possible. Same requests (and cache) as the full search,
