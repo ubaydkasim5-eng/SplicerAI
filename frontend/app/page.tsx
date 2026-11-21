@@ -43,6 +43,7 @@ function parse(sp: RawParams): SearchParams | null {
     stop_nights: stop.length ? stop : undefined,
     checked_bag: first(sp.bag) === "1",
     flex_days: Math.min(2, Math.max(0, Number.parseInt(first(sp.flex) ?? "0", 10) || 0)),
+    nearby: first(sp.nearby) === "1",
   };
 }
 

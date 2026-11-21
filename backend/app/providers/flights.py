@@ -18,7 +18,7 @@ import httpx
 
 from .. import geo
 from ..data.airports import AIRPORTS, Airport
-from ..models import Carrier, FlightOffer, Passenger, Segment, TripFare
+from ..models import Carrier, FlightOffer, Passenger, Segment, SellerOffer, TripFare
 
 
 # Paid live searches made inside the current search (engine sets a fresh list per direction).
@@ -64,8 +64,8 @@ class OfferStore:
         self.ttl = ttl_seconds
         self._items: Dict[str, Tuple[float, FlightOffer, dict]] = {}
 
-    def put(self, offer: FlightOffer, extra: Optional[dict] = None) -> None:
-        self._items[offer.id] = (time.monotonic() + self.ttl, offer, extra or {})
+    def put(self, offer: FlightOffer, extra: Optional[dict] = None, key: Optional[str] = None) -> None:
+        self._items[key or offer.id] = (time.monotonic() + self.ttl, offer, extra or {})
 
     def get(self, offer_id: str) -> Tuple[FlightOffer, dict]:
         item = self._items.get(offer_id)
@@ -192,6 +192,37 @@ class FlightProvider:
     supports_calendar = False
 
     async def _cheapest_dates(self, origin, destination, start, end, stay_days, passengers, max_connections):
+        return []
+
+    SELLER_TTL = 600   # seller prices move: re-ask after 10 minutes
+
+    async def seller_prices(self, offer_id: str) -> List[SellerOffer]:
+        """Every seller's price for one ticket (airline and travel agencies), cheapest first.
+
+        One paid request per ticket, cached and shared, so the booking links that follow cost
+        nothing extra. Raises OfferExpired when the ticket is no longer remembered.
+        """
+        offer, extra = self.offers.get(offer_id)
+        key = ("sellers", offer_id)
+        hit = self._cache.get(key)
+        if hit and hit[0] > time.monotonic():
+            return hit[1]
+        if not self.supports_sellers:
+            return []
+        if key not in self._inflight:
+            self.total_requests += 1
+
+        async def fetch():
+            rows = await self._seller_prices(offer, extra)
+            rows.sort(key=lambda r: (r.price is None, r.price or 0, r.kind != "airline", r.name))
+            self._cache[key] = (time.monotonic() + self.SELLER_TTL, rows)
+            return rows
+
+        return await self._shared(key, fetch)
+
+    supports_sellers = False
+
+    async def _seller_prices(self, offer: FlightOffer, extra: dict) -> List[SellerOffer]:
         return []
 
     async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
@@ -334,10 +365,13 @@ class MockFlightProvider(FlightProvider):
         for i, (o, b) in enumerate(zip(there[:2], home[:2])):
             # 0.70-1.00 of the two one-ways: airlines usually discount the return.
             factor = 0.70 + 0.30 * _unit("rt", lo, hi, out, back, i)
-            fares.append(TripFare(
+            fare = TripFare(
                 id=f"rt_{o.id}_{b.id}", price_cents=int((o.price_cents + b.price_cents) * factor),
                 currency=o.currency, outbound=o, inbound=b, source=self.name,
-            ))
+            )
+            # Remembered as one ticket at the round-trip price, so its sellers can be checked.
+            self.offers.put(o.model_copy(update={"price_cents": fare.price_cents}), key=fare.id)
+            fares.append(fare)
         return fares
 
     supports_calendar = True
@@ -424,6 +458,27 @@ class MockFlightProvider(FlightProvider):
             currency="USD",
             source=self.name,
         )
+
+    supports_sellers = True
+    _SELLERS = ["Trip.com", "Kiwi.com", "Mytrip", "Gotogate", "Expedia", "Priceline"]
+
+    async def _seller_prices(self, offer: FlightOffer, extra: dict) -> List[SellerOffer]:
+        """Simulated shops: the airline near the search price, and agencies from 12% under to 6% over."""
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        from ..links import departure_date, search_links
+        url = next((l["url"] if isinstance(l, dict) else l.url for l in search_links(offer, departure_date(offer))),
+                   "https://www.google.com/travel/flights")
+        base = offer.price_cents / 100
+        rows = [SellerOffer(name=offer.carrier_name, kind="airline", currency=offer.currency, url=url, exact=False,
+                            price=round(base * (1 + 0.03 * _unit("air", offer.id)), 2))]
+        n = 2 + _hash("n", offer.id) % 3
+        start = _hash("pick", offer.id) % len(self._SELLERS)
+        for i in range(n):
+            name = self._SELLERS[(start + i) % len(self._SELLERS)]
+            rows.append(SellerOffer(name=name, kind="third_party", currency=offer.currency, url=url, exact=False,
+                                    price=round(base * (0.88 + 0.18 * _unit("ota", offer.id, name)), 2)))
+        return rows
 
     async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
         self.offers.get(offer_id)  # raises OfferExpired
@@ -770,11 +825,13 @@ class IgnavFlightProvider(FlightProvider):
             home = self._parse({**raw, "outbound": raw["inbound"], "ignav_id": f'{raw.get("ignav_id")}-in'},
                                destination, origin)
             if there and home:
-                fares.append(TripFare(
+                fare = TripFare(
                     id="igrt_" + hashlib.sha1(str(raw["ignav_id"]).encode()).hexdigest()[:20],
                     price_cents=there.price_cents, currency=there.currency,
                     outbound=there, inbound=home, source=self.name,
-                ))
+                )
+                self.offers.put(there, {"ignav_id": raw.get("ignav_id"), "adults": passengers}, key=fare.id)
+                fares.append(fare)
         fares.sort(key=lambda f: f.price_cents)     # cheapest first, before trimming
         return fares[:60]
 
@@ -810,23 +867,59 @@ class IgnavFlightProvider(FlightProvider):
                 continue
         return out
 
-    async def booking_links(self, offer_id: str) -> List[dict]:
-        _, extra = self.offers.get(offer_id)
+    supports_sellers = True
+
+    async def _seller_prices(self, offer: FlightOffer, extra: dict) -> List[SellerOffer]:
+        """Ignav booking-links: every shop selling these exact flights, with its price.
+
+        Only options that cover the whole ticket are kept (a shop selling just one leg of a
+        round trip isn't a like-for-like price). No usable links is a 404 that costs nothing.
+        """
         if not extra.get("ignav_id"):
             return []
+        body = {"ignav_id": extra["ignav_id"], "market": self.market}
+        if extra.get("adults"):
+            body["adults"] = extra["adults"]
         try:
-            r = await self.client.post("/api/fares/booking-links",
-                                       json={"ignav_id": extra["ignav_id"], "market": self.market})
+            r = await self.client.post("/api/fares/booking-links", json=body)
+            self._check_account(r)
+            if r.status_code == 404:
+                return []
             r.raise_for_status()
-        except httpx.HTTPError:
+            data = r.json()
+        except (httpx.HTTPError, ValueError):
             return []
-        links = []
-        for opt in r.json().get("booking_options", []):
-            for link in opt.get("links", []):
-                if link.get("url"):
-                    links.append({"provider_name": link.get("provider_name", "Book"), "url": link["url"],
-                                  "provider_type": link.get("provider_type")})
-        return links
+        options = data.get("booking_options") or []
+        all_legs = set()
+        for opt in options:
+            all_legs |= set(opt.get("legs") or [])
+        rows: List[SellerOffer] = []
+        for opt in options:
+            if all_legs and set(opt.get("legs") or []) != all_legs:
+                continue
+            for link in opt.get("links") or []:
+                if not link.get("url"):
+                    continue
+                price = link.get("price") or {}
+                try:
+                    amount = float(price["amount"]) if price.get("amount") not in (None, "") else None
+                except (TypeError, ValueError):
+                    amount = None
+                rows.append(SellerOffer(
+                    name=link.get("provider_name") or "Seller",
+                    kind="airline" if link.get("provider_type") == "airline" else "third_party",
+                    price=amount if amount else None,
+                    currency=price.get("currency") or offer.currency,
+                    url=link["url"],
+                    exact=link.get("specificity") != "search_results",
+                    fare_name=link.get("fare_name"),
+                ))
+        return rows
+
+    async def booking_links(self, offer_id: str) -> List[dict]:
+        """Exact-flight links for unlock: the same (cached) seller check, so no second charge."""
+        return [{"provider_name": r.name, "url": r.url, "provider_type": r.kind}
+                for r in await self.seller_prices(offer_id)]
 
     async def book(self, offer_id: str, passengers: List[Passenger]) -> BookingConfirmation:
         raise BookingError("Ignav is search-only: book this leg through its booking link")

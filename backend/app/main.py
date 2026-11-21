@@ -15,6 +15,8 @@ from .engine import SplicerEngine
 from .data.airports import AIRPORTS, load_world_airports
 from .fx import FxRates
 from .models import (
+    SellerCheck,
+    SellerCheckRequest,
     AirportOut,
     CheckoutRequest,
     CheckoutResult,
@@ -291,6 +293,13 @@ async def regular_fares(req: SearchRequest, svc: dict = Depends(services)):
         raise HTTPException(status_code=503, detail=f"Live prices are unavailable: {e.args[0]}")
 
 
+@app.post("/api/sellers", response_model=List[SellerCheck])
+async def seller_prices(req: SellerCheckRequest, svc: dict = Depends(services)):
+    """Every seller's price for up to four tickets, asked only when someone is about to book."""
+    from . import sellers
+    return await sellers.check(svc["flights"], req.offer_ids, svc["fx"])
+
+
 @app.get("/api/search", response_model=SearchResponse)
 async def search_get(
     origin: str,
@@ -301,6 +310,7 @@ async def search_get(
     passengers: int = 1,
     nationality: Optional[str] = None,
     checked_bag: bool = False,
+    nearby: bool = False,
     stop: Optional[str] = Query(None, description="any, or stop lengths: 0 same day, 1 next day, 2, 3; e.g. 1,2"),
     svc: dict = Depends(services),
 ):
@@ -314,6 +324,7 @@ async def search_get(
             passengers=passengers,
             nationality=nationality,
             checked_bag=checked_bag,
+            nearby=nearby,
             stop_nights=stop,
         )
     except ValidationError as e:

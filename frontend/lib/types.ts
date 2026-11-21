@@ -127,6 +127,8 @@ export interface Itinerary {
   /** Return searches: savings above are whole-trip figures. */
   trip: TripContext | null;
   convenience?: ConvenienceScore | null;
+  /** How this split gets its price: "Leaves from Dallas Love Field (DAL)", "Positioning flight to…". */
+  tricks?: string[];
 }
 
 /** How much hassle a splice adds vs the regular ticket (backend app/convenience.py). */
@@ -295,6 +297,30 @@ export interface SearchParams {
   checked_bag?: boolean;
   /** Flexible dates: show a grid of regular fares for +/- this many days. */
   flex_days?: number;
+  /** Also fly from / to other airports in each end's metro area. */
+  nearby?: boolean;
+}
+
+export interface SellerOffer {
+  name: string;
+  kind: "airline" | "third_party" | string;
+  price: number | null;
+  currency: string;
+  url: string;
+  /** The link opens these exact flights (not a results page). */
+  exact: boolean;
+  fare_name?: string | null;
+}
+
+export interface SellerCheck {
+  offer_id: string;
+  search_price: number | null;
+  currency: string;
+  sellers: SellerOffer[];
+  cheapest: SellerOffer | null;
+  saving: number;
+  expired: boolean;
+  message?: string | null;
 }
 
 export interface GridCell {

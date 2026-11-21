@@ -6,6 +6,7 @@ import { FlightRow } from "@/components/flight-row";
 import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { RiskTag, regularJourney } from "@/components/results";
 import { BookButtons } from "@/components/regular-ticket";
+import { SellerCheck } from "@/components/seller-check";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { RiskBadge } from "@/components/risk-badge";
 import { RiskConsent } from "@/components/risk-consent";
@@ -342,6 +343,14 @@ export function RoundTripSplitCard({ split: s, best, passengers }: { split: Roun
             )}
           </div>
         </aside>
+      </div>
+      <div className="border-t bg-muted/30 p-4 sm:p-5">
+        <SellerCheck
+          tickets={[
+            { label: `Ticket A · ${home} ⇄ ${s.hub.iata}`, offerId: a.id },
+            { label: `Ticket B · ${s.hub.iata} ⇄ ${dest}`, offerId: b.id },
+          ]}
+        />
       </div>
     </article>
   );

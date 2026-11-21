@@ -9,6 +9,7 @@ import { FlightRow } from "@/components/flight-row";
 import { BookButtons, RegularTicketCard } from "@/components/regular-ticket";
 import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-row";
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
+import { SellerCheck } from "@/components/seller-check";
 import { cn, duration, localTime, money, stay } from "@/lib/utils";
 import { timeline } from "@/lib/timeline";
 import type {
@@ -30,6 +31,15 @@ type Row =
 function stopsText(f: FlightOffer) {
   if (f.stops === 0) return "Nonstop";
   return `${f.stops} stop${f.stops > 1 ? "s" : ""}${f.via?.length ? ` · ${f.via.join(", ")}` : ""}`;
+}
+
+/** Short chip text for a split's price trick; the full sentence is the chip's tooltip. */
+function trickLabel(t: string) {
+  const code = t.match(/\(([A-Z]{3})\)$/)?.[1];
+  if (t.startsWith("Leaves from")) return `From ${code ?? "nearby airport"}`;
+  if (t.startsWith("Lands at")) return `Into ${code ?? "nearby airport"}`;
+  if (t.startsWith("Positioning")) return `Positioning via ${code ?? "gateway"}`;
+  return t;
 }
 
 export function regularJourney(f: FlightOffer): Journey {
@@ -115,6 +125,7 @@ export function RegularDetails({ flight, links, note }: { flight: FlightOffer; l
   return (
     <div className="space-y-4 rounded-2xl border bg-card p-4 sm:p-5">
       <FlightRow flight={flight} />
+      <SellerCheck tickets={[{ label: "This ticket", offerId: flight.id, flight }]} className="bg-muted/30" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <BookButtons links={links} />
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -264,6 +275,11 @@ export function DirectionResults({
                       <RiskTag risk={r.it.risk} />
                       {r.it.convenience && <EaseTag c={r.it.convenience} />}
                       {splitKind(r.it) === "Quick-connection split" && <Tag tone="warn">Quick connection</Tag>}
+                      {(r.it.tricks ?? []).map((t) => (
+                        <span key={t} title={t}>
+                          <Tag tone="info">{trickLabel(t)}</Tag>
+                        </span>
+                      ))}
                     </>
                   }
                 >
@@ -291,7 +307,14 @@ export function DirectionResults({
                     </>
                   }
                 >
-                  <RegularDetails flight={r.flight} links={result.baseline_links ?? []} />
+                  <RegularDetails
+                    flight={r.flight}
+                    links={
+                      r.flight.origin === result.origin.iata && r.flight.destination === result.destination.iata
+                        ? (result.baseline_links ?? [])
+                        : []
+                    }
+                  />
                 </OptionRow>
               ),
             )}

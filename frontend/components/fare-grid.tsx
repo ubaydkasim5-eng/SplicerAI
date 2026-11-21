@@ -24,6 +24,7 @@ function hrefFor(q: SearchParams, dep: string, ret: string | null) {
   if (q.nationality) qs.set("nationality", q.nationality);
   if (q.checked_bag) qs.set("bag", "1");
   if (q.flex_days) qs.set("flex", String(q.flex_days));
+  if (q.nearby) qs.set("nearby", "1");
   return `/?${qs.toString()}`;
 }
 

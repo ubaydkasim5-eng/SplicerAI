@@ -98,7 +98,7 @@ def test_planner_puts_remembered_winners_first_and_keeps_exploration_slots():
     plan = planner.plan(AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, baseline_usd_pp=100000)
     assert plan[0].waypoint.airport.iata == "IST" and plan[0].selected_by == "fare_memory"
     assert "LHR" not in [c.waypoint.airport.iata for c in plan]       # memory says it can't win
-    assert len(plan) == S.pass2_hubs
+    assert len([c for c in plan if c.selected_by != "gateway"]) == S.pass2_hubs
     assert sum(c.selected_by == "exploration" for c in plan) >= S.exploration_hubs
     # Route-map airports are tried even with no price history ("add airports with no history yet").
     rm = RouteMap(LocalStore(":memory:"))

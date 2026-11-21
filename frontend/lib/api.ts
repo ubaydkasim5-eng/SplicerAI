@@ -24,6 +24,7 @@ function requestBody(params: SearchParams) {
   if (!params.stop_nights?.length) delete body.stop_nights;
   if (!params.checked_bag) delete body.checked_bag;
   if (!params.flex_days) delete body.flex_days;
+  if (!params.nearby) delete body.nearby;
   return body;
 }
 

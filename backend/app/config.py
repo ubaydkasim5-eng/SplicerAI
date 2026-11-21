@@ -83,6 +83,14 @@ class Settings:
     # Pass 2: live pricing
     leg_max_connections: int = 0            # 1 lets each ticket itself connect (positioning, thin airports)
     max_requests_per_direction: int = 80    # hard cap on paid searches per direction
+    # Positioning: cheap hops to the big international gateways of either end's country,
+    # even off (or behind) the direct line, e.g. Dallas -> New York -> Europe.
+    gateway_slots: int = 4                  # extra split points per direction (0 turns it off)
+    gateway_min_pax_m: float = 20.0         # only airports with real long-haul traffic
+    gateway_max_detour: float = 1.45        # (A->G + G->B) / (A->B)
+    # Nearby airports (opt-in per search): other airports in each end's metro area.
+    nearby_airports: int = 2                # alternates per end
+    nearby_hubs: int = 5                    # split points that also get tickets from / to alternates
     memory_slack: float = 1.10              # memory estimate may be this much above baseline and still be tried
 
     # Module C: connection rules (minutes)
@@ -168,6 +176,9 @@ def get_settings() -> Settings:
         pass2_hubs=_int("SPLICER_PASS2_HUBS", 20),
         exploration_hubs=_int("SPLICER_EXPLORATION_HUBS", 4),
         hub_slots=_int("SPLICER_HUB_SLOTS", 8),
+        gateway_slots=_int("SPLICER_GATEWAY_SLOTS", 4),
+        nearby_airports=_int("SPLICER_NEARBY_AIRPORTS", 2),
+        nearby_hubs=_int("SPLICER_NEARBY_HUBS", 5),
         rt_split_hubs=_int("SPLICER_RT_SPLIT_HUBS", 3),
         leg_max_connections=_int("SPLICER_LEG_MAX_CONNECTIONS", 1),
         baseline_max_connections=_int("SPLICER_BASELINE_MAX_CONNECTIONS", 2),

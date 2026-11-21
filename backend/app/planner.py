@@ -18,10 +18,12 @@ the route without ever winning are skipped.
 A few slots are always reserved for airports with no price history, so fare
 memory keeps growing instead of only re-checking past winners.
 """
+import math
 from dataclasses import dataclass
 from datetime import date
 from typing import Dict, List, Optional
 
+from . import geo
 from .config import Settings
 from .data.airports import Airport
 from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint, rank_hubs
@@ -128,4 +130,39 @@ class Pass1Planner:
             take(c, slots)
         for c in ranked:             # hubs ran out: give the slots back to the route line
             take(c, slots)
+
+        # 5. Positioning gateways, on top of the slots: the big international airports of
+        #    either end's country, even behind the origin (Dallas -> New York -> London).
+        for w in self.gateways(origin, dest, skip=set(chosen) | too_expensive):
+            chosen[w.airport.iata] = Candidate(w, "gateway")
         return list(chosen.values())
+
+    def gateways(self, origin: Airport, dest: Airport, skip=frozenset()) -> List[Waypoint]:
+        """Up to gateway_slots big airports in the origin's and destination's countries,
+        alternating ends, busiest first. International trips only."""
+        s = self.s
+        if s.gateway_slots <= 0 or origin.country == dest.country:
+            return []
+        per_end = []
+        dist = geo.haversine_km(origin.point, dest.point)
+        for end, country in ((0, origin.country), (1, dest.country)):
+            ws = []
+            for a in self.repo.all_airports():
+                if a.country != country or not a.scheduled or a.pax_m < s.gateway_min_pax_m or a.iata in skip:
+                    continue
+                # A positioning hop must leave you closer: no Phoenix on Dallas -> London.
+                if geo.haversine_km(a.point, dest.point if end == 0 else origin.point) >= dist:
+                    continue
+                w = make_waypoint(origin, dest, a, s)
+                if w and w.detour_ratio <= s.gateway_max_detour:
+                    ws.append(w)
+            # Big, and not too far out of the way: each extra 20% of detour halves the score.
+            ws.sort(key=lambda w: (-math.log1p(w.airport.pax_m) * 0.5 ** ((w.detour_ratio - 1) / 0.2),
+                                   w.airport.iata))
+            per_end.append(ws)
+        out: List[Waypoint] = []
+        for pair in zip(*per_end):
+            out.extend(pair)
+        longer = max(per_end, key=len)
+        out.extend(longer[len(min(per_end, key=len)):])
+        return out[: s.gateway_slots]

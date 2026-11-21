@@ -22,6 +22,9 @@ class SearchRequest(BaseModel):
     checked_bag: bool = False
     # Flexible dates: show a grid of regular fares for +/- this many days (0 = exact dates only).
     flex_days: int = Field(0, ge=0, le=3)
+    # Also fly from / to other airports in the same metro area (Love Field for Dallas, Gatwick
+    # for London). Costs more requests, so it's opt-in.
+    nearby: bool = False
     # ISO-2 passport country; enables the visa screen at the split point.
     nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
@@ -253,6 +256,9 @@ class Itinerary(BaseModel):
     # figures measured against the cheapest regular way to do the trip.
     trip: Optional["TripContext"] = None
     convenience: Optional["ConvenienceScore"] = None
+    # How this split finds its price, in words: "Leaves from Love Field (DAL)",
+    # "Positioning flight to New York (JFK)".
+    tricks: List[str] = []
 
 
 class ConvenienceFactor(BaseModel):
@@ -507,6 +513,33 @@ class BookingLink(BaseModel):
     provider_name: str
     url: str
     provider_type: Optional[str] = None      # airline | third_party | search
+
+
+class SellerOffer(BaseModel):
+    """One shop selling the exact same flights: the airline itself or a travel agency."""
+    name: str
+    kind: str = "third_party"               # airline | third_party
+    price: Optional[float] = None           # in the ticket's currency; None = price not given
+    currency: str = "USD"
+    url: str
+    exact: bool = True                      # link opens these flights (not a results page)
+    fare_name: Optional[str] = None
+
+
+class SellerCheckRequest(BaseModel):
+    offer_ids: List[str] = Field(..., min_length=1, max_length=4)
+
+
+class SellerCheck(BaseModel):
+    """Every seller's price for one ticket, checked when someone is about to book."""
+    offer_id: str
+    search_price: Optional[float] = None
+    currency: str = "USD"
+    sellers: List[SellerOffer] = []
+    cheapest: Optional[SellerOffer] = None
+    saving: float = 0.0                      # search price minus the cheapest seller, if lower
+    expired: bool = False
+    message: Optional[str] = None
 
 
 class UnlockedLeg(BaseModel):

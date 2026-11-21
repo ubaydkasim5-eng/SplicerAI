@@ -6,6 +6,7 @@ import { CheckoutPanel } from "@/components/checkout-panel";
 import { ConvenienceBadge } from "@/components/convenience-badge";
 import { FlightRow } from "@/components/flight-row";
 import { RiskBadge } from "@/components/risk-badge";
+import { SellerCheck } from "@/components/seller-check";
 import { UnlockPanel } from "@/components/unlock-panel";
 import { cn, duration, money, stay } from "@/lib/utils";
 import type { FlightOffer, Itinerary } from "@/lib/types";
@@ -276,6 +277,15 @@ export function ItineraryCard({
             )}
           </div>
         </aside>
+      </div>
+
+      <div className="border-t bg-muted/30 p-4 sm:p-5">
+        <SellerCheck
+          tickets={[
+            { label: `Ticket 1 · ${leg1.origin} → ${leg1.destination}`, offerId: leg1.id, flight: leg1 },
+            { label: `Ticket 2 · ${it.legs[it.legs.length - 1].origin} → ${it.legs[it.legs.length - 1].destination}`, offerId: it.legs[it.legs.length - 1].id, flight: it.legs[it.legs.length - 1] },
+          ]}
+        />
       </div>
 
       {booking && (

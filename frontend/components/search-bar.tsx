@@ -42,6 +42,7 @@ export function SearchBar({
   const [nationality, setNationality] = useState(initial.nationality ?? "");
   const [bag, setBag] = useState(!!initial.checked_bag);
   const [flex, setFlex] = useState(initial.flex_days ?? 0);
+  const [nearby, setNearby] = useState(!!initial.nearby);
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
@@ -66,6 +67,7 @@ export function SearchBar({
     if (nationality) qs.set("nationality", nationality);
     if (bag) qs.set("bag", "1");
     if (flex) qs.set("flex", String(flex));
+    if (nearby) qs.set("nearby", "1");
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
@@ -133,7 +135,7 @@ export function SearchBar({
         </div>
       </div>
 
-      <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-[auto_auto_1fr_auto] lg:items-stretch">
+      <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-[auto_auto_auto_1fr_auto] lg:items-stretch">
         <div className="grid grid-cols-[auto_1fr] gap-2 sm:col-span-2 sm:grid-cols-[auto_auto_1fr] lg:col-span-1">
           <div className="field">
             <span className="field-label" id="pax-label">
@@ -224,6 +226,34 @@ export function SearchBar({
                 className={cn(
                   "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
                   flex === c.value ? "bg-ink text-brand" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="field min-w-0">
+          <legend className="sr-only">Airports</legend>
+          <span className="field-label" aria-hidden>
+            Airports
+          </span>
+          <div className="mt-1 flex gap-1 overflow-x-auto" role="radiogroup" aria-label="Airports">
+            {[
+              { on: false, label: "Exact", hint: "Only the airports you chose" },
+              { on: true, label: "+ Nearby", hint: "Also try other airports in each city, like Love Field for Dallas or Gatwick for London" },
+            ].map((c) => (
+              <button
+                key={c.label}
+                type="button"
+                role="radio"
+                aria-checked={nearby === c.on}
+                title={c.hint}
+                onClick={() => setNearby(c.on)}
+                className={cn(
+                  "h-8 shrink-0 rounded-full px-3 text-sm font-medium transition-colors",
+                  nearby === c.on ? "bg-ink text-brand" : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
                 {c.label}

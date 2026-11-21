@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from . import convenience, arbitrage, geo, links, pricing, risk, roundtrip, transfer
+from . import convenience, arbitrage, geo, links, metros, pricing, risk, roundtrip, transfer
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -99,6 +99,27 @@ class SplicerEngine:
             )
             self._areas[ap.iata] = hit
         return hit
+
+    def _nearby(self, ap: Airport, req: SearchRequest) -> List[Airport]:
+        """Other airports in `ap`'s metro area, when the search asked for them."""
+        if not req.nearby or self.settings.nearby_airports <= 0:
+            return []
+        return metros.nearby(ap, {a.iata: a for a in self.waypoints.all_airports()}, self.settings.nearby_airports)
+
+    def _short(self, iata: str) -> str:
+        """'Love Field (DAL)': how an airport is named in a trick label."""
+        try:
+            ap = self.waypoints.get_airport(iata)
+        except KeyError:
+            return iata
+        name = ap.name
+        for cut in (" International Airport", " Intl Airport", " International", " Intl", " Airport"):
+            name = name.replace(cut, "")
+        name = name.strip()
+        city = (ap.city or "").split(",")[0].strip()
+        if city and city.lower() not in name.lower():
+            name = f"{city} {name}".strip()
+        return f"{name or iata} ({iata})"
 
     @staticmethod
     def drop_backtracks(offers: List[FlightOffer], ends: frozenset) -> List[FlightOffer]:
@@ -349,12 +370,29 @@ class SplicerEngine:
         candidates: List[Candidate] = await loop.run_in_executor(
             None, self.planner.plan, origin, dest, on, None
         )
-        leg1_task = asyncio.gather(*(
-            self._bounded(self.flights.search(origin.iata, c.waypoint.airport.iata, on, req.passengers,
-                                              max_connections=s.leg_max_connections), s.round_deadline_seconds, [])
-            for c in candidates
+
+        def leg(a: str, b: str, d: date, deadline: float = s.round_deadline_seconds):
+            return self._bounded(self.flights.search(a, b, d, req.passengers, max_connections=s.leg_max_connections),
+                                 deadline, [])
+
+        # Nearby airports (opt-in): first tickets from the other airports in the origin's area to
+        # the top split points, and regular tickets from / to the other airports.
+        alt_from, alt_to = self._nearby(origin, req), self._nearby(dest, req)
+        near_hubs = candidates[: s.nearby_hubs] if alt_from else []
+        leg1_task = asyncio.gather(*(leg(origin.iata, c.waypoint.airport.iata, on) for c in candidates))
+        alt_leg1_task = asyncio.gather(*(leg(a.iata, c.waypoint.airport.iata, on) for c in near_hubs for a in alt_from))
+        nearby_regular_task = asyncio.gather(*(
+            self._bounded(self.flights.search(a.iata, b.iata, on, req.passengers,
+                                              max_connections=s.baseline_max_connections),
+                          s.baseline_deadline_seconds, [])
+            for a, b in [(a, dest) for a in alt_from] + [(origin, b) for b in alt_to]
         ))
-        baseline_offers, leg1_lists = await asyncio.gather(baseline_task, leg1_task)
+        baseline_offers, leg1_lists, alt_leg1, nearby_regular = await asyncio.gather(
+            baseline_task, leg1_task, alt_leg1_task, nearby_regular_task)
+        leg1_lists = list(leg1_lists)
+        for i, c in enumerate(near_hubs):
+            for j in range(len(alt_from)):
+                leg1_lists[i] = leg1_lists[i] + alt_leg1[i * len(alt_from) + j]
         baseline = baseline_offers[0] if baseline_offers else None
         result = DirectionResult(
             origin=arbitrage.airport_out(origin),
@@ -363,7 +401,7 @@ class SplicerEngine:
             distance_km=round(geo.haversine_km(origin.point, dest.point), 1),
             baseline=baseline,
             baseline_links=links.search_links(baseline, on) if baseline else [],
-            alternatives=self._alternatives(baseline_offers),
+            alternatives=self._alternatives(baseline_offers) + self._nearby_regular(nearby_regular, baseline),
             waypoints_considered=[],
             combinations_evaluated=0,
             itineraries=[],
@@ -374,6 +412,8 @@ class SplicerEngine:
             return result  # nothing to beat
 
         ends = self._area(origin) | self._area(dest)
+        for a in alt_from + alt_to:
+            ends = ends | self._area(a)
         leg1_lists = [self.drop_backtracks(leg1, ends) for leg1 in leg1_lists]
         survivors: List[Tuple[int, Candidate, List[FlightOffer]]] = []
         for c, leg1 in zip(candidates, leg1_lists):
@@ -386,16 +426,21 @@ class SplicerEngine:
         # ---- Pass 2b: second legs, cheapest first leg first, inside the request budget.
         plans = []
         budget = s.max_requests_per_direction - counter[0]
-        for _, c, leg1 in survivors:
+        for rank, (_, c, leg1) in enumerate(survivors):
             days = self._leg2_days(c.waypoint.airport, leg1, nights)
+            # The cheapest few split points also get second tickets into the nearby airports.
+            to = [dest.iata] + ([b.iata for b in alt_to] if rank < s.nearby_hubs else [])
             if len(days) > budget:
                 continue
-            budget -= len(days)
-            plans.append((c, leg1, days))
-        priced = {c.waypoint.airport.iata for c, _, _ in plans}
+            if len(days) * len(to) > budget:
+                to = [dest.iata]
+            budget -= len(days) * len(to)
+            plans.append((c, leg1, days, to))
+        priced = {c.waypoint.airport.iata for c, _, _, _ in plans}
         per_hub = await asyncio.gather(
-            *(self._splice_via(origin, c.waypoint.airport, dest, leg1, days, req, baseline, nights)
-              for c, leg1, days in plans)
+            *(self._splice_via(origin, c.waypoint.airport, dest, leg1, days, req, baseline, nights, to,
+                               c.selected_by)
+              for c, leg1, days, to in plans)
         )
 
         itineraries: List[Itinerary] = []
@@ -718,15 +763,28 @@ class SplicerEngine:
 
     async def _splice_via(
         self, origin: Airport, hub: Airport, dest: Airport, leg1: List[FlightOffer], days: List[date],
-        req: SearchRequest, baseline: FlightOffer, nights: List[int],
+        req: SearchRequest, baseline: FlightOffer, nights: List[int], to: Optional[List[str]] = None,
+        selected_by: str = "",
     ) -> Tuple[int, List[Itinerary]]:
         s = self.settings
+        to = to or [dest.iata]
         leg2_by_day = await asyncio.gather(
-            *(self._bounded(self.flights.search(hub.iata, dest.iata, d, req.passengers,
+            *(self._bounded(self.flights.search(hub.iata, b, d, req.passengers,
                                                 max_connections=s.leg_max_connections), s.round_deadline_seconds, [])
-              for d in days)
+              for d in days for b in to)
         )
-        leg2 = self.drop_backtracks([o for day in leg2_by_day for o in day], self._area(origin) | self._area(dest))
+        ends = self._area(origin) | self._area(dest)
+        for b in to:
+            try:
+                ends = ends | self._area(self.waypoints.get_airport(b))
+            except KeyError:
+                pass
+        for o in {l.origin for l in leg1}:
+            try:
+                ends = ends | self._area(self.waypoints.get_airport(o))
+            except KeyError:
+                pass
+        leg2 = self.drop_backtracks([o for day in leg2_by_day for o in day], ends)
         if not leg2:
             return 0, []
 
@@ -761,8 +819,37 @@ class SplicerEngine:
                                            min_after if pricing.active(s) else 0)
             if it:
                 it.notices = self._notices(it, hub)
+                it.tricks = self._tricks(it, origin, dest, hub, selected_by)
                 found.append(it)
         return len(leg1) * len(leg2), found
+
+    def _tricks(self, it: Itinerary, origin: Airport, dest: Airport, hub: Airport, selected_by: str) -> List[str]:
+        """How this split gets its price, in words, for the result's tags."""
+        out = []
+        l1, l2 = it.legs[0], it.legs[-1]
+        if l1.origin != origin.iata:
+            out.append(f"Leaves from {self._short(l1.origin)}")
+        if l2.destination != dest.iata:
+            out.append(f"Lands at {self._short(l2.destination)}")
+        if selected_by == "gateway":
+            out.append(f"Positioning flight to {hub.city} ({hub.iata})")
+        return out
+
+    def _nearby_regular(self, found: List[List[FlightOffer]], baseline: Optional[FlightOffer]) -> List[RegularOption]:
+        """Regular single tickets from / to a nearby airport that beat the main airports' fare."""
+        out = []
+        for offers in found:
+            if not offers:
+                continue
+            f = offers[0]
+            if baseline is not None:
+                p = self._in(f.price_cents, f.currency, baseline.currency)
+                if p is None or p >= baseline.price_cents:
+                    continue
+            where = (f"From {self._short(f.origin)}" if baseline is None or f.origin != baseline.origin
+                     else f"Into {self._short(f.destination)}")
+            out.append(RegularOption(tag=where, flight=f))
+        return sorted(out, key=lambda o: o.flight.price_cents)
 
     def _country(self, iata: str) -> Optional[str]:
         try:
