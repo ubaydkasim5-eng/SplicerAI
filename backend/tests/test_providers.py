@@ -111,3 +111,14 @@ def test_identical_requests_in_flight_share_one_paid_call_and_survive_a_deadline
         assert cached and len(calls) == 2                       # no second request for CDG
 
     asyncio.run(run())
+
+
+
+def test_ignav_spending_limit_is_an_error_but_a_plain_rate_limit_is_not():
+    limit = {"error": {"type": "billing_error", "code": "monthly_spend_limit_reached",
+                       "message": "Monthly spending limit reached."}}
+    p = _provider(lambda req: httpx.Response(429, json=limit))
+    with pytest.raises(ProviderUnavailable, match="spending limit"):
+        asyncio.run(p.search("DFW", "ISB", date(2026, 12, 15)))
+    busy = _provider(lambda req: httpx.Response(429, json={"error": {"type": "rate_limit", "message": "slow down"}}))
+    assert asyncio.run(busy.search("DFW", "ISB", date(2026, 12, 15))) == []

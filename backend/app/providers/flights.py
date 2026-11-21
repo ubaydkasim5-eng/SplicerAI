@@ -566,13 +566,17 @@ class IgnavFlightProvider(FlightProvider):
         await self.client.aclose()
 
     def _check_account(self, r: "httpx.Response") -> None:
-        """Out of credit or a bad key fails every search; say so instead of showing no flights."""
-        if r.status_code in (401, 402, 403):
-            try:
-                msg = r.json().get("error", {}).get("message", "")
-            except ValueError:
-                msg = ""
-            raise ProviderUnavailable(msg or f"Ignav refused the request ({r.status_code})")
+        """Out of credit, over the spending limit, or a bad key fails every search: say so instead
+        of showing no flights. (A plain rate limit, 429 without a billing error, is left as a miss.)"""
+        if r.status_code not in (401, 402, 403, 429):
+            return
+        try:
+            err = r.json().get("error", {}) or {}
+        except ValueError:
+            err = {}
+        if r.status_code == 429 and err.get("type") != "billing_error":
+            return
+        raise ProviderUnavailable(err.get("message") or f"Ignav refused the request ({r.status_code})")
 
     async def _search(self, origin, destination, on, passengers, max_connections) -> List[FlightOffer]:
         body = {
