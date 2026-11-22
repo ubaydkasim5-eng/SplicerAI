@@ -21,69 +21,101 @@ export interface Journey {
   steps?: Step[];
 }
 
-/** Splicer's signature: the whole trip as a bar, sized by time. Every flight and every wait. */
-export function JourneyBar({ steps }: { steps: Step[] }) {
+/** Where the trip starts, stops or ends: a dot on the line with the airport code under it. */
+function Node({ code, edge }: { code: string; edge?: "start" | "end" }) {
   return (
-    <span className="flex h-2 items-center gap-[3px]" aria-hidden>
-      {steps.map((s, i) => (
-        <span
-          key={i}
-          title={s.kind === "flight" ? `${s.from}→${s.to}, ${duration(s.minutes)}` : `Wait in ${s.at}, ${duration(s.minutes)}`}
-          style={{ flexGrow: Math.max(s.minutes, 25), flexBasis: 0 }}
-          className={cn(
-            s.kind === "flight" && "h-1.5 rounded-full",
-            s.kind === "flight" && s.ticket === "t1" && "bg-indigo",
-            s.kind === "flight" && s.ticket === "t2" && "bg-brand",
-            s.kind === "flight" && s.ticket === "one" && "bg-muted-foreground/60",
-            s.kind === "wait" && s.selfTransfer && "h-0 border-t-2 border-dotted border-brand",
-            s.kind === "wait" && !s.selfTransfer && "h-0 border-t border-dashed border-muted-foreground/60",
-          )}
-        />
-      ))}
+    <span className={cn("flex shrink-0 flex-col items-center", edge === "start" && "items-start", edge === "end" && "items-end")}>
+      <span className="flex h-3 items-center">
+        <span className="h-2 w-2 rounded-full border-2 border-foreground/70 bg-card" />
+      </span>
+      <span className="mt-1 font-mono text-[11px] font-semibold text-foreground">{code}</span>
     </span>
   );
 }
 
-/** Every flight and wait in words, summed up at the end: nothing hidden. */
-export function StepsBreakdown({ steps, total }: { steps: Step[]; total: number }) {
-  return (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] leading-5 text-muted-foreground">
-      {steps.map((s, i) => (
-        <span key={i} className="inline-flex items-center gap-1.5">
-          {i > 0 && <span aria-hidden>·</span>}
-          {s.kind === "flight" ? (
-            <span className="inline-flex items-center gap-1">
-              <Plane
-                className={cn(
-                  "h-3 w-3 rotate-45",
-                  s.ticket === "t1" ? "text-indigo" : s.ticket === "t2" ? "text-brand" : "text-foreground/60",
-                )}
-                aria-hidden
-              />
-              <span className="font-mono text-foreground">
-                {s.from}–{s.to}
-              </span>
-              {duration(s.minutes)}
-              {s.hiddenStops > 0 && ` (${s.hiddenStops} stop${s.hiddenStops > 1 ? "s" : ""} inside)`}
-            </span>
-          ) : (
+/**
+ * The whole trip as a line, sized by time: every flight with its length, every wait with its
+ * length and what happens there (a normal layover, or changing tickets). Nothing hidden.
+ */
+export function JourneyTimeline({ steps }: { steps: Step[] }) {
+  const first = steps.find((s) => s.kind === "flight");
+  const last = [...steps].reverse().find((s) => s.kind === "flight");
+  if (!first || first.kind !== "flight" || !last || last.kind !== "flight") return null;
+
+  const parts: React.ReactNode[] = [<Node key="start" code={first.from} edge="start" />];
+  steps.forEach((s, i) => {
+    // Longer pieces get more room, but never less than their label: nothing overlaps.
+    const grow = { flexGrow: Math.sqrt(Math.max(s.minutes, 30)), flexBasis: 0 };
+    if (s.kind === "flight") {
+      const prev = steps[i - 1];
+      if (i > 0 && prev?.kind === "flight") parts.push(<Node key={`n${i}`} code={s.from} />);
+      parts.push(
+        <span key={i} style={grow} className="flex min-w-max flex-col items-stretch px-1">
+          <span className="flex h-3 items-center">
             <span
               className={cn(
-                "rounded px-1",
-                s.selfTransfer ? "bg-brand/15 font-semibold text-foreground" : "bg-muted text-foreground/80",
+                "h-1 w-full rounded-full",
+                s.ticket === "t1" ? "bg-indigo" : s.ticket === "t2" ? "bg-brand" : "bg-foreground/35",
               )}
-            >
-              {s.selfTransfer ? "change tickets" : "layover"} in {s.at} {duration(s.minutes)}
+            />
+          </span>
+          <span className="mt-1 whitespace-nowrap text-center text-[11px] tabular-nums text-muted-foreground">
+            {duration(s.minutes)}
+            {s.hiddenStops > 0 && ` · ${s.hiddenStops} stop${s.hiddenStops > 1 ? "s" : ""}`}
+          </span>
+        </span>,
+      );
+    } else {
+      parts.push(
+        <span
+          key={i}
+          style={grow}
+          title={s.selfTransfer ? `Change tickets in ${s.at}: collect bags, check in again` : `Layover in ${s.at}`}
+          className="flex min-w-max flex-col items-center"
+        >
+          <span className="flex h-3 w-full items-center gap-1">
+            <span className="h-2 w-2 shrink-0 rounded-full border-2 border-foreground/70 bg-card" />
+            <span
+              className={cn(
+                "h-0 flex-1 border-t-2",
+                s.selfTransfer ? "border-dotted border-cta" : "border-dotted border-muted-foreground/50",
+              )}
+            />
+            <span className="h-2 w-2 shrink-0 rounded-full border-2 border-foreground/70 bg-card" />
+          </span>
+          <span
+            className={cn(
+              "mt-0.5 rounded-md px-1.5 py-0.5 text-center text-[11px] leading-[14px]",
+              s.selfTransfer ? "bg-cta/10 font-semibold text-cta" : "bg-muted text-muted-foreground",
+            )}
+          >
+            <span className="block whitespace-nowrap">
+              <span className="font-mono font-semibold">{s.at}</span> · {duration(s.minutes)}
             </span>
-          )}
-        </span>
-      ))}
-      <span className="inline-flex items-center gap-1.5">
-        <span aria-hidden>=</span>
-        <span className="font-semibold text-foreground">{duration(total)} total</span>
-      </span>
+            <span className="block whitespace-nowrap font-normal">{s.selfTransfer ? "change tickets" : "layover"}</span>
+          </span>
+        </span>,
+      );
+    }
+  });
+  parts.push(<Node key="end" code={last.to} edge="end" />);
+
+  return (
+    <span className="flex w-full items-start" aria-label={describe(steps)}>
+      {parts}
     </span>
   );
+}
+
+/** The timeline in one sentence, for screen readers. */
+function describe(steps: Step[]) {
+  return steps
+    .map((s) =>
+      s.kind === "flight"
+        ? `Flight ${s.from} to ${s.to}, ${duration(s.minutes)}`
+        : `${s.selfTransfer ? "Change tickets" : "Layover"} in ${s.at}, ${duration(s.minutes)}`,
+    )
+    .join("; ");
 }
 
 function hhmm(iso: string) {
@@ -105,24 +137,17 @@ export function airlinesOf(flights: FlightOffer[]): Carrier[] {
 function JourneyLine({ j }: { j: Journey }) {
   const plus = dayDiff(j.departs, j.arrives);
   return (
-    <div className="grid grid-cols-[1fr_auto] items-baseline gap-x-4 sm:grid-cols-[11rem_1fr]">
-      <div className="font-mono text-base font-semibold tabular-nums sm:text-lg">
+    <div className="grid grid-cols-1 items-baseline gap-x-4 sm:grid-cols-[11rem_1fr]">
+      <div className="whitespace-nowrap font-mono text-base font-semibold tabular-nums sm:text-lg">
         {hhmm(j.departs)} – {hhmm(j.arrives)}
         {plus > 0 && <sup className="ml-0.5 text-[10px] font-semibold text-risk-medium">+{plus}</sup>}
       </div>
-      <div className="order-3 col-span-2 truncate text-xs text-muted-foreground sm:order-none sm:col-span-1">
+      <div className="truncate text-xs text-muted-foreground">
         <span className="font-mono font-semibold text-foreground">
           {j.from}–{j.to}
         </span>{" "}
-        · {j.how}
+        <span className="font-semibold text-foreground sm:hidden"> · {duration(j.minutes)} total</span> · {j.how}
       </div>
-      <div className="text-right text-sm tabular-nums text-muted-foreground sm:hidden">{duration(j.minutes)}</div>
-      {j.steps && j.steps.length > 0 && (
-        <div className="order-4 col-span-2 space-y-1 pt-0.5 sm:col-span-2">
-          <JourneyBar steps={j.steps} />
-          <StepsBreakdown steps={j.steps} total={j.minutes} />
-        </div>
-      )}
     </div>
   );
 }
@@ -183,7 +208,6 @@ export function OptionRow({
           {journeys.map((j, i) => (
             <JourneyLine key={i} j={j} />
           ))}
-          {tags && <span className="flex flex-wrap items-center gap-1.5 pt-0.5">{tags}</span>}
         </span>
         <span className="flex items-center gap-3 self-start sm:gap-5">
           <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
@@ -194,7 +218,10 @@ export function OptionRow({
                 </span>
               ))
             ) : (
-              <span className="block leading-7">{duration(total)}</span>
+              <>
+                <span className="block leading-7">{duration(total)}</span>
+                <span className="block text-[11px] leading-3">total</span>
+              </>
             )}
           </span>
           <span className="text-right">
@@ -205,6 +232,13 @@ export function OptionRow({
             className={cn("mt-1.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
             aria-hidden
           />
+        </span>
+        {/* Full width under the times, so the timeline has room even on a phone. */}
+        <span className="col-span-3 min-w-0 space-y-2.5 sm:col-span-2 sm:col-start-2">
+          {journeys.map((j, i) =>
+            j.steps && j.steps.length > 0 ? <JourneyTimeline key={i} steps={j.steps} /> : null,
+          )}
+          {tags && <span className="flex flex-wrap items-center gap-1.5">{tags}</span>}
         </span>
       </button>
       {open && <div className="border-t bg-muted/30 p-3 sm:p-4">{children}</div>}
