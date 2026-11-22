@@ -154,6 +154,7 @@ class Settings:
     alert_requests_per_check: int = 30          # lean search per watched route
     alert_max_watches_per_email: int = 5
     schedule_check_days: int = 60               # watch booked flights this many days ahead
+    scout_request_budget: int = 200             # paid searches per scripts/scout_routes.py run
     hotel_affiliate_id: Optional[str] = None    # Booking.com aid for stopover hotel links
 
 
@@ -204,6 +205,7 @@ def get_settings() -> Settings:
         alert_requests_per_check=_int("SPLICER_ALERT_REQUESTS_PER_CHECK", 30),
         alert_max_watches_per_email=_int("SPLICER_ALERT_MAX_WATCHES", 5),
         schedule_check_days=_int("SPLICER_SCHEDULE_CHECK_DAYS", 60),
+        scout_request_budget=_int("SPLICER_SCOUT_REQUEST_BUDGET", 200),
         hotel_affiliate_id=os.environ.get("SPLICER_HOTEL_AFFILIATE_ID") or None,
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),

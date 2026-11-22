@@ -5,7 +5,11 @@ After every search, each transfer city that was priced is recorded as a win
 The Pass 1 planner then:
 
   * tries past winners for the route first (same month, then any month), and
-  * skips cities priced several times on the route that never won,
+  * skips cities priced several times on the route that never won, but only
+    for a while: losses older than `loser_window_days` expire, so a city that
+    lost in February is tried again in May (fares and schedules change), and
+  * reports when each city was last priced on the route, so exploration slots
+    go to cities never tried or not tried for longest (see planner.py),
 
 so the same handful of paid searches finds more savings over time. A
 newcomer without this history has to search wider, which costs more.
@@ -31,9 +35,10 @@ CREATE TABLE IF NOT EXISTS splice_stats (
 
 
 class SpliceWins:
-    def __init__(self, store: LocalStore, loser_after: int = 3):
+    def __init__(self, store: LocalStore, loser_after: int = 3, loser_window_days: float = 45):
         self.store = store
         self.loser_after = loser_after
+        self.loser_window = loser_window_days * 86400
         with store._lock:
             store._conn.executescript(_SCHEMA)
 
@@ -71,12 +76,24 @@ class SpliceWins:
                     out.append((hub, round(wins / priced, 3), wins, best or 0.0))
         return out
 
-    def losers(self, origin: str, dest: str) -> Set[str]:
-        """Cities priced at least `loser_after` times on this route that never produced a splice."""
+    def losers(self, origin: str, dest: str, now: float = None) -> Set[str]:
+        """Cities priced at least `loser_after` times on this route recently that never produced a splice.
+
+        Only records touched in the last `loser_window_days` count, and a city that ever won is never a loser.
+        """
+        since = (now or time.time()) - self.loser_window
         rows = self.store.execute(
-            "SELECT hub FROM splice_stats WHERE origin=? AND destination=? "
-            "GROUP BY hub HAVING SUM(wins) = 0 AND SUM(priced) >= ?", (origin, dest, self.loser_after))
+            "SELECT hub FROM splice_stats WHERE origin=? AND destination=? GROUP BY hub "
+            "HAVING SUM(wins) = 0 AND SUM(CASE WHEN last_ts >= ? THEN priced ELSE 0 END) >= ?",
+            (origin, dest, since, self.loser_after))
         return {r[0] for r in rows}
+
+    def last_priced(self, origin: str, dest: str) -> Dict[str, float]:
+        """When each city was last priced on this route (unix seconds)."""
+        rows = self.store.execute(
+            "SELECT hub, MAX(last_ts) FROM splice_stats WHERE origin=? AND destination=? GROUP BY hub",
+            (origin, dest))
+        return {h: ts for h, ts in rows}
 
     def size(self) -> int:
         return self.store.execute("SELECT COUNT(*) FROM splice_stats")[0][0]

@@ -18,11 +18,13 @@ from app.schedule_watch import ScheduleWatcher, judge_change
 from app.store import LocalStore
 from app.trips import TripLog
 from app.visa import VisaChecker
+from app.wins import SpliceWins
 from app.waypoints import InMemoryWaypointRepository, MockRouteGraph
 
 S = Settings()
 DAY = date.today() + timedelta(days=30)
-LAND = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=10)
+# A fixed time of day (14:00 UTC = 08:00 at the -6 h stop) so stop types don't depend on when tests run.
+LAND = (datetime.now(timezone.utc) + timedelta(days=10)).replace(hour=14, minute=0, second=0, microsecond=0)
 
 
 def engine():
@@ -261,3 +263,64 @@ def test_search_results_carry_ratings():
     d = it.model_dump()
     assert 0 <= d["risk"]["safety"] <= 10 and d["risk"]["safety_tone"] in ("green", "lime", "amber", "red")
     assert d["convenience"]["ease"] == round(it.convenience.score / 10, 1) and d["convenience"]["ease_tone"]
+
+
+# ------------------------------------------------------------------ finding new splices
+
+def test_losers_expire_so_cities_get_retried():
+    import time as _t
+    w = SpliceWins(LocalStore(":memory:"), loser_after=3, loser_window_days=45)
+    for _ in range(3):
+        w.record("DFW", "HYD", 2, ["FRA"], {})
+    assert w.losers("DFW", "HYD") == {"FRA"}
+    assert w.losers("DFW", "HYD", now=_t.time() + 46 * 86400) == set()     # 46 days on: try it again
+    w.record("DFW", "HYD", 3, ["FRA"], {"FRA": 12.0})
+    assert w.losers("DFW", "HYD") == set()                                 # ever won: never a loser
+
+
+def test_exploration_rotates_to_cities_not_tried_for_longest():
+    from app.planner import Pass1Planner
+    s = Settings(pass2_hubs=6, exploration_hubs=3, winner_slots=0)
+    store = LocalStore(":memory:")
+    w = SpliceWins(store, loser_after=99)
+    planner = Pass1Planner(s, InMemoryWaypointRepository(s), None, None, w)
+    first = {c.waypoint.airport.iata for c in planner.plan(AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, None)
+             if c.selected_by == "exploration"}
+    assert len(first) == 3
+    w.record("JFK", "DEL", DAY.month, first, {})          # those three were just priced, no win
+    second = {c.waypoint.airport.iata for c in planner.plan(AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, None)
+              if c.selected_by == "exploration"}
+    assert len(second) == 3 and not (first & second)       # next search explores different cities
+
+
+def test_memory_that_looked_dear_is_deprioritised_not_banned():
+    from app.fx import FxRates
+    from app.planner import Pass1Planner
+    from app.store import FareMemory
+    store = LocalStore(":memory:")
+    mem = FareMemory(store, FxRates())
+    def obs(o, d, cents):
+        mem.record([FlightOffer(id=f"{o}{d}", origin=o, destination=d, carrier_code="X", carrier_name="X",
+                                flight_number="X1", departs_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
+                                arrives_at=datetime(2030, 1, 1, 5, tzinfo=timezone.utc), departs_local="",
+                                arrives_local="", duration_minutes=300, price_cents=cents)], DAY, 1)
+    obs("JFK", "LHR", 60000); obs("LHR", "DEL", 70000)     # remembered: dearer than the regular fare
+    s = Settings(pass2_hubs=40, exploration_hubs=0)        # enough slots for everything
+    plan = Pass1Planner(s, InMemoryWaypointRepository(s), mem, None).plan(
+        AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, baseline_usd_pp=100000)
+    assert "LHR" in [c.waypoint.airport.iata for c in plan]          # room to spare: still tried
+    tight = Settings(pass2_hubs=6, exploration_hubs=0)
+    plan = Pass1Planner(tight, InMemoryWaypointRepository(tight), mem, None).plan(
+        AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, baseline_usd_pp=100000)
+    assert "LHR" not in [c.waypoint.airport.iata for c in plan]      # slots are tight: others go first
+
+
+def test_scout_route_picking():
+    from scripts.scout_routes import pick_routes
+    store = LocalStore(":memory:")
+    WatchList(store).add("a@x.com", "DFW", "HYD", DAY, 100)
+    FareHistory(store)
+    store.execute("INSERT INTO fare_history (ts, source, origin, destination, depart_on, days_ahead, currency) "
+                  "VALUES (strftime('%s','now'), 'search', 'IAH', 'BOM', ?, 30, 'USD')", (DAY.isoformat(),))
+    routes = pick_routes(store, 10, date.today())
+    assert routes[0][:2] == ("DFW", "HYD") and ("IAH", "BOM", DAY) in routes

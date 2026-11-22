@@ -55,7 +55,9 @@ class Pass1Planner:
         s = self.s
         slots = s.pass2_hubs
         chosen: Dict[str, Candidate] = {}
-        too_expensive = set()
+        too_expensive = set()          # recent repeat losers: skipped
+        looked_dear = set()            # fare memory says too dear: deprioritised, not skipped
+        last_priced = self.wins.last_priced(origin.iata, dest.iata) if self.wins is not None else {}
 
         # 0. Past winners on this route first; repeat losers never.
         if self.wins is not None:
@@ -82,7 +84,7 @@ class Pass1Planner:
             if h in chosen:
                 continue
             if baseline_usd_pp is not None and est >= baseline_usd_pp * s.memory_slack:
-                too_expensive.add(h)
+                looked_dear.add(h)      # remembered as too dear: tried last, never banned (fares fall)
                 continue
             ap = self._airport(h)
             wp = make_waypoint(origin, dest, ap, s) if ap else None
@@ -108,8 +110,30 @@ class Pass1Planner:
 
         ranked = sorted(
             (c for h, c in pool.items() if h not in chosen and h not in too_expensive),
-            key=lambda c: (c.selected_by != "route_map", -c.waypoint.traffic_score, c.waypoint.airport.iata),
+            key=lambda c: (c.waypoint.airport.iata in looked_dear, c.selected_by != "route_map",
+                           -c.waypoint.traffic_score, c.waypoint.airport.iata),
         )
+        hubs = [Candidate(w, "hub") for w in rank_hubs(origin, dest, self.repo.all_airports(), s)
+                if w.airport.iata not in too_expensive]
+        hubs.sort(key=lambda c: c.waypoint.airport.iata in looked_dear)
+
+        # Exploration: reserved slots for the cities this route has never tried, then the ones
+        # tried longest ago, so a newly cheap city is found within a few searches instead of never.
+        # Fare memory and past winners can't crowd these out (they leave exploration_hubs free).
+        if self.wins is not None and s.exploration_hubs > 0:
+            fresh = {}
+            for c in ranked + hubs:
+                fresh.setdefault(c.waypoint.airport.iata, c)
+            stale_first = sorted(
+                (c for h, c in fresh.items() if h not in chosen),
+                key=lambda c: (last_priced.get(c.waypoint.airport.iata, 0.0), -c.waypoint.traffic_score,
+                               c.waypoint.airport.iata))
+            target = min(slots, len(chosen) + s.exploration_hubs)
+            for c in stale_first:
+                if len(chosen) >= target:
+                    break
+                h = c.waypoint.airport.iata
+                chosen[h] = Candidate(c.waypoint, "exploration", None)
 
         def take(c: Candidate, limit: int) -> None:
             if len(chosen) >= limit or c.waypoint.airport.iata in chosen:
@@ -124,8 +148,6 @@ class Pass1Planner:
         hub_slots = min(s.hub_slots, int(slots * 0.4))
         for c in ranked:
             take(c, slots - hub_slots)
-        hubs = [Candidate(w, "hub") for w in rank_hubs(origin, dest, self.repo.all_airports(), s)
-                if w.airport.iata not in too_expensive]
         for c in hubs:
             take(c, slots)
         for c in ranked:             # hubs ran out: give the slots back to the route line
