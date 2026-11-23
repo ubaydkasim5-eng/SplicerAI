@@ -129,6 +129,18 @@ export interface Itinerary {
   convenience?: ConvenienceScore | null;
   /** How this split gets its price: "Leaves from Dallas Love Field (DAL)", "Positioning flight to…". */
   tricks?: string[];
+  /** Real saving after the risk, hassle and extra time are priced in (backend app/value.py). */
+  value?: ValueBreakdown | null;
+}
+
+export interface ValueBreakdown {
+  saving: number;
+  risk_cost: number;
+  hassle_cost: number;
+  time_cost: number;
+  real_saving: number;
+  /** Ticket price plus risk and hassle costs: what "Best overall" ranks by, with time. */
+  effective_price: number;
 }
 
 /** How much hassle a splice adds vs the regular ticket (backend app/convenience.py). */
@@ -142,6 +154,9 @@ export interface ConvenienceScore {
   /** Out of 10, and its colour band. */
   ease: number;
   ease_tone: Tone;
+  /** A same-day split with the night spent in the airport. */
+  airport_night?: boolean;
+  time_points?: number;
 }
 
 export interface TripContext {

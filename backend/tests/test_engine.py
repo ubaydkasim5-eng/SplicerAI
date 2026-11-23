@@ -231,7 +231,7 @@ def test_search_arithmetic_and_ordering():
     found_any = False
     modes = set()
     for o, d in [("JFK", "DEL"), ("SEA", "MIA"), ("LAX", "SYD"), ("BOS", "ATH")]:
-        res = asyncio.run(engine.search(SearchRequest(origin=o, destination=d, departure_date=DAY)))
+        res = asyncio.run(engine.search(SearchRequest(origin=o, destination=d, departure_date=DAY, nearby=False)))
         ob = res.outbound
         assert ob.baseline is not None
         savings = [i.net_savings for i in ob.itineraries]

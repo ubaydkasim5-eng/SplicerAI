@@ -100,7 +100,7 @@ def test_metro_groups():
 
 def test_nearby_search_adds_alternate_airports_and_labels_them():
     engine, flights = make_engine()
-    req = SearchRequest(origin="JFK", destination="LHR", departure_date=DAY)
+    req = SearchRequest(origin="JFK", destination="LHR", departure_date=DAY, nearby=False)
     plain = asyncio.run(engine.search(req))
     near = asyncio.run(engine.search(req.model_copy(update={"nearby": True})))
     assert near.outbound.provider_requests > plain.outbound.provider_requests

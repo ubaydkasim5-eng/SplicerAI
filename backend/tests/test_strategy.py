@@ -126,7 +126,7 @@ def test_pass2_prunes_hubs_whose_first_leg_cannot_win():
         prices[("JFK", h)] = (120000, "USD") if h != "IST" else (30000, "USD")
         prices[(h, "DEL")] = (20000, "USD")
     eng, flights = engine_with(prices)
-    res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY)))
+    res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, nearby=False)))
     leg2_hubs = {o for (o, d, _) in flights.calls if d == "DEL" and o != "JFK"}
     assert leg2_hubs == {"IST"}                                       # only the cheap first leg survives
     assert all(i.waypoint.iata == "IST" for i in res.outbound.itineraries)

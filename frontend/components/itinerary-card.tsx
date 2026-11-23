@@ -188,6 +188,31 @@ export function ItineraryCard({
                     </ul>
                   </div>
                 )}
+                {it.value && (
+                  <div className="sm:col-span-2">
+                    <div className="mb-1 font-semibold">
+                      Real saving: {money(it.value.real_saving, it.currency)}
+                    </div>
+                    <ul className="space-y-1 text-muted-foreground">
+                      <li className="flex justify-between gap-3">
+                        <span>You save on tickets{it.service_fee ? " (after Splicer's fee)" : ""}</span>
+                        <span className="tabular-nums">{money(it.value.saving, it.currency)}</span>
+                      </li>
+                      <li className="flex justify-between gap-3">
+                        <span>Expected cost if the connection breaks</span>
+                        <span className="tabular-nums">−{money(it.value.risk_cost, it.currency)}</span>
+                      </li>
+                      <li className="flex justify-between gap-3">
+                        <span>Hassle (night stops, early hours, bags, passport control)</span>
+                        <span className="tabular-nums">−{money(it.value.hassle_cost, it.currency)}</span>
+                      </li>
+                      <li className="flex justify-between gap-3">
+                        <span>Extra travel time, at $10 an hour (a night's sleep on a next-day stop is free)</span>
+                        <span className="tabular-nums">−{money(it.value.time_cost, it.currency)}</span>
+                      </li>
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -210,6 +235,17 @@ export function ItineraryCard({
               </span>
               <span className="font-mono text-sm text-brand/80">−{it.savings_pct}%</span>
             </div>
+            {it.value && !it.trip && (
+              <div
+                className="mt-1 text-xs text-white/70"
+                title="The saving minus the expected cost of a missed connection, the hassle and the extra travel time"
+              >
+                Real saving after risk &amp; hassle:{" "}
+                <span className={cn("font-mono font-semibold", it.value.real_saving > 0 ? "text-white" : "text-red-300")}>
+                  {money(it.value.real_saving, it.currency)}
+                </span>
+              </div>
+            )}
           </div>
           {it.trip ? (
             <dl className="space-y-1.5 text-sm">

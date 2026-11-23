@@ -85,12 +85,17 @@ def build_itinerary(
     )
 
 
-HOUR_VALUE = 20.0   # same trade-off as the "Best" sort on the site: an hour of travel ~ $20
+HOUR_VALUE = 10.0   # same trade-off as the "Best overall" sort on the site and value_hour_usd
 
 
 def value(it: Itinerary) -> float:
-    """Price plus time, so a slightly dearer but much faster split can still rank."""
-    return it.spliced_price + HOUR_VALUE * it.total_duration_minutes / 60
+    """Price plus time, so a slightly dearer but much faster split can still rank.
+
+    With a value breakdown (app/value.py) the price also carries the split's risk and
+    hassle costs, so this shortlist is the "Best overall" one.
+    """
+    price = it.value.effective_price if it.value is not None else it.spliced_price
+    return price + HOUR_VALUE * it.total_duration_minutes / 60
 
 
 def _select(itineraries: List[Itinerary], key, per_waypoint: int, limit: int) -> List[Itinerary]:

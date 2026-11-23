@@ -23,8 +23,9 @@ class SearchRequest(BaseModel):
     # Flexible dates: show a grid of regular fares for +/- this many days (0 = exact dates only).
     flex_days: int = Field(0, ge=0, le=3)
     # Also fly from / to other airports in the same metro area (Love Field for Dallas, Gatwick
-    # for London). Costs more requests, so it's opt-in.
-    nearby: bool = False
+    # for London). On by default: it finds splices the main airports miss, and the extra
+    # searches stay inside the per-direction request cap. Turn off for "exact airports only".
+    nearby: bool = True
     # ISO-2 passport country; enables the visa screen at the split point.
     nationality: Optional[str] = Field(None, min_length=2, max_length=2)
 
@@ -256,9 +257,20 @@ class Itinerary(BaseModel):
     # figures measured against the cheapest regular way to do the trip.
     trip: Optional["TripContext"] = None
     convenience: Optional["ConvenienceScore"] = None
+    value: Optional["ValueBreakdown"] = None    # real saving after risk and hassle (app/value.py)
     # How this split finds its price, in words: "Leaves from Love Field (DAL)",
     # "Positioning flight to New York (JFK)".
     tricks: List[str] = []
+
+
+class ValueBreakdown(BaseModel):
+    """What a splice is really worth, in the trip's currency, for all travellers."""
+    saving: float                # after Splicer's fee
+    risk_cost: float             # chance the trip breaks x what rescuing it typically costs
+    hassle_cost: float           # ease-score deductions other than time, priced per point
+    time_cost: float             # extra hours vs the regular ticket, priced per hour
+    real_saving: float           # saving - the three costs above
+    effective_price: float       # ticket price + risk + hassle costs (time is weighed separately when sorting)
 
 
 class ConvenienceFactor(BaseModel):
@@ -274,6 +286,8 @@ class ConvenienceScore(BaseModel):
     saving_per_extra_hour: Optional[float] = None   # net savings / extra hours, when 30+ min extra
     factors: List[ConvenienceFactor] = []
     model: str = "convenience-v1"
+    airport_night: bool = False  # a same-day split with the night spent in the airport
+    time_points: int = 0         # the part of the deductions that comes from extra travel time
 
     @computed_field
     @property
@@ -644,3 +658,4 @@ TripSummary.model_rebuild()
 DirectionResult.model_rebuild()
 SearchResponse.model_rebuild()
 TripView.model_rebuild()
+Itinerary.model_rebuild()

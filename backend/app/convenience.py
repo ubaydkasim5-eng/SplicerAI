@@ -64,21 +64,27 @@ def score(it: Itinerary, baseline: Optional[FlightOffer], hub_city: str, checked
     l1, l2 = it.legs[0], it.legs[-1]
     f: List[ConvenienceFactor] = []
 
-    def take(points: float, label: str) -> None:
+    flags = {"airport_night": False, "time_points": 0}
+
+    def take(points: float, label: str, time: bool = False) -> None:
         if points > 0:
             f.append(ConvenienceFactor(label=label, points=round(points)))
+            if time:
+                flags["time_points"] += round(points)
 
     extra = it.total_duration_minutes - baseline.duration_minutes if baseline else 0
     hours = max(extra, 0) / 60
     if it.stop_nights >= 1:
         awake = max(hours - NIGHT_HOURS, 0)
         take(min(1.5 * awake, 20),
-             f"{hours:.0f} h longer than the regular ticket; {awake:.0f} h of that is beyond a night's sleep in {hub_city}")
+             f"{hours:.0f} h longer than the regular ticket; {awake:.0f} h of that is beyond a night's sleep in {hub_city}",
+             time=True)
         take(8, f"Hotel night in {hub_city} (not included in the price)")
     else:
-        take(min(3 * max(hours - 1, 0), 30), f"{hours:.0f} h longer than the regular ticket")
+        take(min(3 * max(hours - 1, 0), 30), f"{hours:.0f} h longer than the regular ticket", time=True)
         if _date(l1.arrives_local) and _date(l1.arrives_local) != _date(l2.departs_local):
             take(15, f"Overnight wait in {hub_city} airport")
+            flags["airport_night"] = True
         elif it.layover_minutes >= 8 * 60:
             take(5, f"{it.layover_minutes // 60} h wait in {hub_city}")
 
@@ -114,4 +120,4 @@ def score(it: Itinerary, baseline: Optional[FlightOffer], hub_city: str, checked
     per_hour = round(it.net_savings / hours, 2) if hours >= 0.5 and it.net_savings > 0 else None
     return ConvenienceScore(score=total, label=label_for(total), extra_minutes=extra,
                             saving_per_extra_hour=per_hour,
-                            factors=sorted(f, key=lambda x: -x.points), model=MODEL_VERSION)
+                            factors=sorted(f, key=lambda x: -x.points), model=MODEL_VERSION, **flags)

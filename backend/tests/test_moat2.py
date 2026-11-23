@@ -324,3 +324,30 @@ def test_scout_route_picking():
                   "VALUES (strftime('%s','now'), 'search', 'IAH', 'BOM', ?, 30, 'USD')", (DAY.isoformat(),))
     routes = pick_routes(store, 10, date.today())
     assert routes[0][:2] == ("DFW", "HYD") and ("IAH", "BOM", DAY) in routes
+
+
+# ------------------------------------------------------------------ real saving / best overall
+
+def test_real_saving_prices_risk_hassle_and_time():
+    from app import value as valuation
+    res = asyncio.run(engine().search(SearchRequest(origin="BOS", destination="ATH", departure_date=DAY,
+                                                    checked_bag=True, nationality="US")))
+    its = res.outbound.itineraries
+    assert its and all(i.value for i in its)
+    for i in its:
+        v = i.value
+        assert v.real_saving == round(v.saving - v.risk_cost - v.hassle_cost - v.time_cost, 2)
+        assert v.risk_cost >= 0 and v.hassle_cost > 0          # every self-transfer has some hassle
+        assert v.effective_price >= i.spliced_price
+    night = [i for i in its if i.convenience.airport_night]
+    for i in night:
+        assert any("Overnight wait" in f.label for f in i.convenience.factors)
+    assert not any(i.convenience.airport_night for i in its if i.stop_nights >= 1)
+    # Time is priced once: the time part of the ease score is not counted again as hassle.
+    i = its[0]
+    pts = sum(f.points for f in i.convenience.factors) - i.convenience.time_points
+    assert abs(i.value.hassle_cost - pts * 3.0 * 1) < 0.02
+
+
+def test_nearby_airports_are_on_by_default():
+    assert SearchRequest(origin="DFW", destination="HYD", departure_date=DAY).nearby is True

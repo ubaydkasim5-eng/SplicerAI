@@ -117,6 +117,8 @@ function facets(r: Row): Facets {
     stop: { code: it.waypoint.iata, label: it.waypoint.city },
     kind: splitKind(it),
     simulated: it.legs.some((l) => l.source === "mock"),
+    effective: it.value?.effective_price,
+    airportNight: !!it.convenience?.airport_night,
   };
 }
 

@@ -24,13 +24,22 @@ export interface Facets {
   /** "Regular ticket", "Same-day split", "Overnight split"... for the Type filter. */
   kind: string;
   simulated: boolean;
+  /** Splits: price plus the cost of their risk and hassle (backend value.py). Regular tickets: unset. */
+  effective?: number;
+  /** A night spent in an airport. */
+  airportNight?: boolean;
 }
 
-/** One number that balances price, time and risk, like the "Best" sort on flight sites:
- *  each hour of travel counts as $20 and riskier connections cost a little extra. */
+/** One number that balances price, time, risk and hassle, like the "Best" sort on flight sites:
+ *  each hour of travel counts as $10 for every option (backend value_hour_usd). A split also carries the expected cost of
+ *  a missed connection and of its hassle (airport nights, 2 am landings, re-checking bags), worked
+ *  out by the backend, so it only ranks first when it is still the better deal after those. */
+const HOUR_USD = 10;
+
 export function bestValue(f: Facets): number {
-  const riskCost = f.safety < 50 ? 0.15 : f.safety < 75 ? 0.05 : 0;
-  return f.price * (1 + riskCost) + 20 * (f.minutes / 60);
+  if (f.effective != null) return f.effective + HOUR_USD * (f.minutes / 60);
+  const riskCost = f.safety < 50 ? 0.15 : f.safety < 75 ? 0.05 : 0;   // round-trip splits: rough version
+  return f.price * (1 + riskCost) + HOUR_USD * (f.minutes / 60);
 }
 
 export type SortKey = "best" | "cheapest" | "fastest" | "safest" | "depart_early" | "depart_late" | "arrive_early";
@@ -65,8 +74,9 @@ type Selection = {
   airlines: string[];
   stops: string[];
   kinds: string[];
+  comfort: string[];
 };
-const NONE: Selection = { departs: [], arrives: [], heads_home: [], airlines: [], stops: [], kinds: [] };
+const NONE: Selection = { departs: [], arrives: [], heads_home: [], airlines: [], stops: [], kinds: [], comfort: [] };
 
 /** Sort and filter state for a list of results. Filters OR within a group and AND across groups. */
 export function useSortFilter<T>(items: T[], facets: (t: T) => Facets) {
@@ -82,6 +92,7 @@ export function useSortFilter<T>(items: T[], facets: (t: T) => Facets) {
       if (sel.airlines.length && !f.airlines.some((a) => sel.airlines.includes(a.code))) return false;
       if (sel.stops.length && !sel.stops.includes(f.stop.code)) return false;
       if (sel.kinds.length && !sel.kinds.includes(f.kind)) return false;
+      if (sel.comfort.includes("no_airport_night") && f.airportNight) return false;
       return true;
     });
     const by: Record<SortKey, (a: Facets, b: Facets) => number> = {
@@ -265,6 +276,15 @@ export function ResultsToolbar({
               </Group>
             );
           })}
+          {fs.some((f) => f.airportNight) && (
+            <Group title="Comfort">
+              <Chip on={sel.comfort.includes("no_airport_night")} onClick={() => toggle("comfort", "no_airport_night")}>
+                <Moon className="h-3.5 w-3.5" aria-hidden />
+                No nights in airports
+                <span className="font-mono text-[10px] opacity-60">{fs.filter((f) => f.airportNight).length} hidden</span>
+              </Chip>
+            </Group>
+          )}
           {kinds.size > 1 && (
             <Group title="Type">
               {[...kinds.entries()].map(([k, n]) => (

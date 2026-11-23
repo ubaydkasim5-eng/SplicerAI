@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
+from . import value as valuation
 from . import convenience, arbitrage, geo, links, metros, pricing, risk, roundtrip, transfer
 from .config import Settings
 from .data.airports import Airport
@@ -459,8 +460,12 @@ class SplicerEngine:
         for it in itineraries:
             try:
                 it.convenience = self._convenience(it, baseline, req)
+                it.value = valuation.breakdown(
+                    it, baseline.duration_minutes if baseline else None, req.passengers,
+                    lambda usd, cur=it.currency: (self._in(int(round(usd * 100)), "USD", cur) or usd * 100) / 100,
+                    s.value_hour_usd, s.value_hassle_usd, s.value_rescue_share)
             except Exception:
-                pass    # a display score; never fail a search over it
+                pass    # display scores; never fail a search over them
 
         result.itineraries = arbitrage.rank(itineraries, s.max_itineraries_per_waypoint, s.max_results)
         result.stop_options = arbitrage.stop_options(result.itineraries)

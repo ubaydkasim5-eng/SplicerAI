@@ -310,7 +310,7 @@ async def search_get(
     passengers: int = 1,
     nationality: Optional[str] = None,
     checked_bag: bool = False,
-    nearby: bool = False,
+    nearby: bool = True,
     stop: Optional[str] = Query(None, description="any, or stop lengths: 0 same day, 1 next day, 2, 3; e.g. 1,2"),
     svc: dict = Depends(services),
 ):

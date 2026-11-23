@@ -155,6 +155,11 @@ class Settings:
     alert_max_watches_per_email: int = 5
     schedule_check_days: int = 60               # watch booked flights this many days ahead
     scout_request_budget: int = 200             # paid searches per scripts/scout_routes.py run
+
+    # Real saving / "Best overall" (app/value.py): what risk, hassle and time are worth
+    value_hour_usd: float = 10.0                # per extra hour of travel, per traveller (students, families)
+    value_hassle_usd: float = 3.0               # per ease-score point (not time), per traveller
+    value_rescue_share: float = 0.6             # a rescue costs this share of the regular fare
     hotel_affiliate_id: Optional[str] = None    # Booking.com aid for stopover hotel links
 
 
@@ -206,6 +211,9 @@ def get_settings() -> Settings:
         alert_max_watches_per_email=_int("SPLICER_ALERT_MAX_WATCHES", 5),
         schedule_check_days=_int("SPLICER_SCHEDULE_CHECK_DAYS", 60),
         scout_request_budget=_int("SPLICER_SCOUT_REQUEST_BUDGET", 200),
+        value_hour_usd=_float("SPLICER_VALUE_HOUR_USD", 10.0),
+        value_hassle_usd=_float("SPLICER_VALUE_HASSLE_USD", 3.0),
+        value_rescue_share=_float("SPLICER_VALUE_RESCUE_SHARE", 0.6),
         hotel_affiliate_id=os.environ.get("SPLICER_HOTEL_AFFILIATE_ID") or None,
         cors_origins=[o.strip() for o in origins.split(",") if o.strip()],
         max_waypoints=_int("SPLICER_MAX_WAYPOINTS", 10),

@@ -42,7 +42,7 @@ export function SearchBar({
   const [nationality, setNationality] = useState(initial.nationality ?? "");
   const [bag, setBag] = useState(!!initial.checked_bag);
   const [flex, setFlex] = useState(initial.flex_days ?? 0);
-  const [nearby, setNearby] = useState(!!initial.nearby);
+  const [nearby, setNearby] = useState(initial.nearby ?? true);
   const [error, setError] = useState<string | null>(null);
 
   function submit(e: React.FormEvent) {
@@ -67,7 +67,7 @@ export function SearchBar({
     if (nationality) qs.set("nationality", nationality);
     if (bag) qs.set("bag", "1");
     if (flex) qs.set("flex", String(flex));
-    if (nearby) qs.set("nearby", "1");
+    if (!nearby) qs.set("nearby", "0");
     startTransition(() => router.push(`/?${qs.toString()}`));
   }
 
