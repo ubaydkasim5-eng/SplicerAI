@@ -557,3 +557,48 @@ def test_fare_grid_costs_one_request_per_trip_length_not_one_per_cell():
     assert rt.cheapest.price == min(c.price for c in rt.cells if c.price is not None)
     assert {(c.departure_date, c.return_date) for c in rt.cells} == {
         (d, r) for d in rt.departure_dates for r in rt.return_dates}
+
+
+# ---------------------------------------------------------------- two-wave search + region hubs
+
+def test_region_hubs_get_slots_before_geometry():
+    from app import regions
+    s = Settings(pass2_hubs=8, exploration_hubs=0, region_hub_slots=3, gateway_slots=0)
+    plan = Pass1Planner(s, InMemoryWaypointRepository(s), None, None).plan(AIRPORTS["JFK"], AIRPORTS["DEL"], DAY, None)
+    picked = [c.waypoint.airport.iata for c in plan if c.selected_by == "region_hub"]
+    expected = [h for h in regions.hubs_between("US", "IN") if h in AIRPORTS][:3]
+    assert picked == expected and picked[0] == "DOH"
+
+
+def test_gateways_skip_airports_without_long_haul_service():
+    from app import regions
+    s = Settings(pass2_hubs=6, gateway_slots=4)
+    gws = Pass1Planner(s, InMemoryWaypointRepository(s), None, None).gateways(AIRPORTS["DFW"], AIRPORTS["DEL"])
+    for w in gws:
+        assert regions.is_long_haul_gateway(w.airport.iata, w.airport.country) is not False
+    assert "LAS" not in {w.airport.iata for w in gws} and "PHX" not in {w.airport.iata for w in gws}
+
+
+def test_wave_two_follows_the_family_that_won_in_wave_one():
+    from app import regions
+    prices = {("JFK", "DEL"): (100000, "USD"), ("JFK", "DOH"): (30000, "USD"), ("DOH", "DEL"): (20000, "USD")}
+    s = Settings(pass2_hubs=10, wave1_hubs=3, region_hub_slots=1, exploration_hubs=0, gateway_slots=0,
+                 wave2_pool=30)
+    eng, flights = engine_with(prices, settings=s, routes=None)
+    res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, nearby=False)))
+    ob = res.outbound
+    assert any(i.waypoint.iata == "DOH" for i in ob.itineraries)            # wave 1 found the Doha splice
+    considered = [w.airport.iata for w in ob.waypoints_considered]
+    wave1, wave2 = considered[:3], considered[3:]
+    assert "DOH" in wave1 and wave2
+    first = AIRPORTS[wave2[0]]
+    assert regions.region_of(first.country) == "middle_east"                # Doha won: try its neighbours next
+    assert ob.provider_requests <= s.max_requests_per_direction
+
+
+def test_two_wave_can_be_switched_off():
+    prices = {("JFK", "DEL"): (100000, "USD"), ("JFK", "DOH"): (30000, "USD"), ("DOH", "DEL"): (20000, "USD")}
+    s = Settings(pass2_hubs=10, wave1_hubs=3, two_wave=False, gateway_slots=0)
+    eng, _ = engine_with(prices, settings=s, routes=None)
+    res = asyncio.run(eng.search(SearchRequest(origin="JFK", destination="DEL", departure_date=DAY, nearby=False)))
+    assert len(res.outbound.waypoints_considered) == 10                      # one shortlist of pass2_hubs

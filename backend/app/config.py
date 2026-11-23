@@ -61,7 +61,9 @@ class Settings:
     corridor_min_half_width_km: float = 250.0
     corridor_max_half_width_km: float = 4000.0  # 2500 cut Dubai on London-Sydney (3% detour, 3,200 km sideways)
     max_detour_ratio: float = 1.40          # (A->H + H->B) / (A->B)
-    detour_decay: float = 0.08              # each extra 8% of detour divides a waypoint's score by e
+    detour_decay: float = 0.15              # each extra 15% of detour divides a waypoint's score by e (was 0.08:
+                                            # too harsh, it favoured Arctic airports on US -> India; 0.25 let
+                                            # far-off US airports outrank Dublin on San Francisco -> London)
     min_endpoint_distance_km: float = 200.0  # excludes same-metro airports as waypoints
     max_waypoints: int = 10
     full_frequency_weekly: int = 21         # a waypoint needs 3 flights/day on its thinner leg for full weight
@@ -73,6 +75,12 @@ class Settings:
     hub_slots: int = 8                      # slots for major hubs off the great circle (at most 40% of the list)
     hub_min_pax_m: float = 30.0             # "major hub": measured traffic of at least this (million pax / year)
     hub_detour_decay: float = 0.40          # long-haul connections tolerate detours: much gentler than detour_decay
+    region_hub_slots: int = 6               # slots for the usual connection hubs between the two regions (regions.py)
+    # Two-wave search: price the strongest guesses first, then pick the rest from what they showed.
+    two_wave: bool = True
+    wave1_hubs: int = 12                    # cities in wave 1 (the rest of pass2_hubs go to wave 2)
+    wave2_pool: int = 16                    # extra candidates wave 2 chooses from
+    wave1_budget_share: float = 0.6         # share of the per-direction request budget wave 1 may use
     rt_split_hubs: int = 3                  # return searches: gateway hubs tried for round-trip splits
     rt_split_fares: int = 15                # cheapest home <-> hub round trips matched per hub
     rt_split_results: int = 10              # round-trip splits shown (at most 3 per hub)
@@ -182,6 +190,10 @@ def get_settings() -> Settings:
         pass2_hubs=_int("SPLICER_PASS2_HUBS", 20),
         exploration_hubs=_int("SPLICER_EXPLORATION_HUBS", 4),
         hub_slots=_int("SPLICER_HUB_SLOTS", 8),
+        detour_decay=_float("SPLICER_DETOUR_DECAY", 0.15),
+        region_hub_slots=_int("SPLICER_REGION_HUB_SLOTS", 6),
+        two_wave=os.environ.get("SPLICER_TWO_WAVE", "1").lower() not in ("0", "false", "no", "off"),
+        wave1_hubs=_int("SPLICER_WAVE1_HUBS", 12),
         gateway_slots=_int("SPLICER_GATEWAY_SLOTS", 4),
         nearby_airports=_int("SPLICER_NEARBY_AIRPORTS", 2),
         nearby_hubs=_int("SPLICER_NEARBY_HUBS", 5),

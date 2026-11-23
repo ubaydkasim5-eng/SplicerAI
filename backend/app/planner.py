@@ -15,6 +15,11 @@ Before all three, transfer cities that already produced winning splices on this
 route (wins.SpliceWins) take the first slots, and cities priced repeatedly on
 the route without ever winning are skipped.
 
+After fare memory, the usual connection hubs between the two ends' regions
+(regions.REGION_HUBS: Doha, Dubai, Istanbul... for the US to India) get up to
+region_hub_slots, so a cold start checks where trips really connect before the
+geometric guess fills the rest.
+
 A few slots are always reserved for airports with no price history, so fare
 memory keeps growing instead of only re-checking past winners.
 """
@@ -23,7 +28,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Dict, List, Optional
 
-from . import geo
+from . import geo, regions
 from .config import Settings
 from .data.airports import Airport
 from .waypoints import InMemoryWaypointRepository, Waypoint, make_waypoint, rank_hubs
@@ -51,9 +56,10 @@ class Pass1Planner:
         except KeyError:
             return None
 
-    def plan(self, origin: Airport, dest: Airport, on: date, baseline_usd_pp: Optional[int]) -> List[Candidate]:
+    def plan(self, origin: Airport, dest: Airport, on: date, baseline_usd_pp: Optional[int],
+             slots: Optional[int] = None) -> List[Candidate]:
         s = self.s
-        slots = s.pass2_hubs
+        slots = slots or s.pass2_hubs
         chosen: Dict[str, Candidate] = {}
         too_expensive = set()          # recent repeat losers: skipped
         looked_dear = set()            # fare memory says too dear: deprioritised, not skipped
@@ -90,6 +96,26 @@ class Pass1Planner:
             wp = make_waypoint(origin, dest, ap, s) if ap else None
             if wp:
                 chosen[h] = Candidate(wp, "fare_memory", est)
+
+        # 1b. The usual connection hubs between the two regions (curated), most important first.
+        region_target = min(max(0, slots - s.exploration_hubs), len(chosen) + s.region_hub_slots)
+        region_cap = max(s.max_detour_ratio, s.gateway_max_detour)
+        n_region = 0
+        for h in regions.hubs_between(origin.country, dest.country):
+            if len(chosen) >= region_target:
+                break
+            if h in chosen or h in too_expensive or h in looked_dear or h in (origin.iata, dest.iata):
+                continue
+            ap = self._airport(h)
+            if ap is None:
+                continue
+            if self.routes is not None:     # the route map says it has no flights to one end: skip it
+                if self.routes.weekly_frequency(origin, ap) == 0 or self.routes.weekly_frequency(ap, dest) == 0:
+                    continue
+            wp = make_waypoint(origin, dest, ap, s)
+            if wp and wp.detour_ratio <= region_cap:
+                chosen[h] = Candidate(wp, "region_hub")
+                n_region += 1
 
         # 2 + 3. Unpriced candidates: route-map neighbours and the corridor prior, ranked together.
         pool: Dict[str, Candidate] = {}
@@ -145,7 +171,8 @@ class Pass1Planner:
 
         # 4. Major hubs get their own slots, filled after the route-line picks so they
         #    add the off-line hubs (Istanbul, Doha...) rather than repeat Chicago.
-        hub_slots = min(s.hub_slots, int(slots * 0.4))
+        # Region hubs are big hubs too: they use up the hub allowance, not the route line's slots.
+        hub_slots = max(0, min(s.hub_slots, int(slots * 0.4)) - n_region)
         for c in ranked:
             take(c, slots - hub_slots)
         for c in hubs:
@@ -171,6 +198,9 @@ class Pass1Planner:
             ws = []
             for a in self.repo.all_airports():
                 if a.country != country or not a.scheduled or a.pax_m < s.gateway_min_pax_m or a.iata in skip:
+                    continue
+                # Only airports with real long-haul service, where we know them (no Las Vegas for India).
+                if regions.is_long_haul_gateway(a.iata, a.country) is False:
                     continue
                 # A positioning hop must leave you closer: no Phoenix on Dallas -> London.
                 if geo.haversine_km(a.point, dest.point if end == 0 else origin.point) >= dist:

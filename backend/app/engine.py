@@ -17,7 +17,7 @@ from typing import List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from . import value as valuation
-from . import convenience, arbitrage, geo, links, metros, pricing, risk, roundtrip, transfer
+from . import convenience, regions, arbitrage, geo, links, metros, pricing, risk, roundtrip, transfer
 from .config import Settings
 from .data.airports import Airport
 from .matching import Connection, match_connections, self_transfer_mct
@@ -368,8 +368,10 @@ class SplicerEngine:
             self.flights.search(origin.iata, dest.iata, on, req.passengers, max_connections=s.baseline_max_connections),
             s.baseline_deadline_seconds, [],
         ))
+        # Two-wave search: wave 1 prices the strongest guesses; wave 2 is chosen after (see below).
+        wave1_slots = s.wave1_hubs if s.two_wave and s.wave1_hubs < s.pass2_hubs else None
         candidates: List[Candidate] = await loop.run_in_executor(
-            None, self.planner.plan, origin, dest, on, None
+            None, self.planner.plan, origin, dest, on, None, wave1_slots
         )
 
         def leg(a: str, b: str, d: date, deadline: float = s.round_deadline_seconds):
@@ -425,8 +427,11 @@ class SplicerEngine:
         nights = self._allowed_nights(req)
 
         # ---- Pass 2b: second legs, cheapest first leg first, inside the request budget.
+        # With two waves, wave 1 may use only part of the budget so wave 2 has room.
         plans = []
-        budget = s.max_requests_per_direction - counter[0]
+        cap = (int(s.max_requests_per_direction * s.wave1_budget_share) if wave1_slots
+               else s.max_requests_per_direction)
+        budget = cap - counter[0]
         for rank, (_, c, leg1) in enumerate(survivors):
             days = self._leg2_days(c.waypoint.airport, leg1, nights)
             # The cheapest few split points also get second tickets into the nearby airports.
@@ -448,6 +453,15 @@ class SplicerEngine:
         for evaluated, found in per_hub:
             result.combinations_evaluated += evaluated
             itineraries.extend(found)
+
+        # ---- Wave 2: choose the next cities from what wave 1 showed, then price them.
+        if wave1_slots:
+            more, wave2, priced2, evaluated2 = await self._wave2(
+                origin, dest, on, req, baseline, nights, candidates, survivors, priced, itineraries, ends, leg, counter)
+            itineraries.extend(more)
+            result.combinations_evaluated += evaluated2
+            candidates = candidates + wave2
+            priced |= priced2
 
         if self.visa is not None:
             for it in itineraries:
@@ -855,6 +869,76 @@ class SplicerEngine:
                      else f"Into {self._short(f.destination)}")
             out.append(RegularOption(tag=where, flight=f))
         return sorted(out, key=lambda o: o.flight.price_cents)
+
+    def _group(self, ap: Airport, origin: Airport, dest: Airport) -> str:
+        """Which family a connection city belongs to, for two-wave search."""
+        if ap.country == origin.country:
+            return "origin_country"
+        if ap.country == dest.country:
+            return "dest_country"
+        return regions.region_of(ap.country) or "other"
+
+    async def _wave2(self, origin, dest, on, req, baseline, nights, wave1, survivors, priced, found, ends, leg,
+                     counter):
+        """Pick and price wave 2 using wave 1's results.
+
+        Each wave-1 city is a signal for its family (same region, or the origin's or destination's
+        own country): a family that produced splices scores its best saving %, one that only got
+        cheap first tickets scores 0, one where every first ticket was too dear (or absent) scores
+        -10. Families not tried yet score 1, so they still beat known losers. Wave 2 takes the best
+        families first, keeping the planner's order inside each family.
+        """
+        s = self.settings
+        remaining = s.max_requests_per_direction - counter[0]
+        n = min(s.pass2_hubs - s.wave1_hubs, remaining // 3)
+        if n <= 0:
+            return [], [], set(), 0
+        loop = asyncio.get_running_loop()
+        pool = await loop.run_in_executor(None, self.planner.plan, origin, dest, on, None,
+                                          s.pass2_hubs + s.wave2_pool)
+        seen = {c.waypoint.airport.iata for c in wave1}
+        pool = [c for c in pool if c.waypoint.airport.iata not in seen and c.selected_by != "gateway"]
+        if not pool:
+            return [], [], set(), 0
+
+        best = {}
+        for it in found:
+            best[it.waypoint.iata] = max(best.get(it.waypoint.iata, 0.0), it.savings_pct)
+        survived = {c.waypoint.airport.iata for _, c, _ in survivors}
+        family: dict = {}
+        for c in wave1:
+            iata = c.waypoint.airport.iata
+            g = self._group(c.waypoint.airport, origin, dest)
+            score = best[iata] if iata in best else 0.0 if iata in survived else -10.0
+            family[g] = max(family.get(g, -10.0), score)
+        ranked = sorted(enumerate(pool), key=lambda t: (
+            -family.get(self._group(t[1].waypoint.airport, origin, dest), 1.0), t[0]))
+        wave2 = [c for _, c in ranked[:n]]
+
+        leg1_lists = await asyncio.gather(*(leg(origin.iata, c.waypoint.airport.iata, on) for c in wave2))
+        surv = []
+        for c, leg1 in zip(wave2, leg1_lists):
+            leg1 = self.drop_backtracks(leg1, ends)
+            prices = [p for p in (self._in(o.price_cents, o.currency, baseline.currency) for o in leg1) if p is not None]
+            if prices and min(prices) < baseline.price_cents:
+                surv.append((min(prices), c, leg1))
+        surv.sort(key=lambda t: t[0])
+        plans, budget = [], s.max_requests_per_direction - counter[0]
+        for _, c, leg1 in surv:
+            days = self._leg2_days(c.waypoint.airport, leg1, nights)
+            if len(days) > budget:
+                continue
+            budget -= len(days)
+            plans.append((c, leg1, days))
+        per_hub = await asyncio.gather(*(
+            self._splice_via(origin, c.waypoint.airport, dest, leg1, days, req, baseline, nights, [dest.iata],
+                             c.selected_by)
+            for c, leg1, days in plans))
+        out, evaluated = [], 0
+        for e, f in per_hub:
+            evaluated += e
+            out.extend(f)
+        return out, wave2, {c.waypoint.airport.iata for c, _, _ in plans}, evaluated
 
     def _country(self, iata: str) -> Optional[str]:
         try:
