@@ -71,3 +71,25 @@ export function timeline(tickets: { flight: FlightOffer; ticket: TicketTag }[]):
   const last = tickets[tickets.length - 1]?.flight;
   return { steps, total: first && last ? mins(first.departs_at, last.arrives_at) : 0 };
 }
+
+/** Time in the air and time on the ground (layovers and ticket changes) across a journey's steps. */
+export function airAndGround(steps: Step[]): { flying: number; ground: number } {
+  let flying = 0;
+  let ground = 0;
+  for (const s of steps) {
+    if (s.kind === "flight") flying += s.minutes;
+    else ground += Math.max(0, s.minutes);
+  }
+  return { flying, ground };
+}
+
+/** Flying and layover time summed over several journeys (both directions of a round trip). */
+export function sumAirAndGround(stepsList: (Step[] | undefined)[]): { flying: number; ground: number } {
+  return stepsList.reduce<{ flying: number; ground: number }>(
+    (acc, steps) => {
+      const t = airAndGround(steps ?? []);
+      return { flying: acc.flying + t.flying, ground: acc.ground + t.ground };
+    },
+    { flying: 0, ground: 0 },
+  );
+}

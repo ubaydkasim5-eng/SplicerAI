@@ -6,7 +6,7 @@ import { AirlineLogo } from "@/components/airline-logo";
 import { carriersOf } from "@/lib/carriers";
 import { cn, duration, money } from "@/lib/utils";
 import type { Carrier, FlightOffer } from "@/lib/types";
-import type { Step } from "@/lib/timeline";
+import { airAndGround, type Step } from "@/lib/timeline";
 
 export interface Journey {
   /** Airport-local ISO times. */
@@ -127,6 +127,19 @@ function dayDiff(a: string, b: string) {
   return Math.round(d);
 }
 
+/** Flying and layover time for one journey; without step detail, the door-to-door total stands in. */
+function timeSplit(j: Journey): { flying: number; ground: number } | null {
+  if (!j.steps || j.steps.length === 0) return null;
+  return airAndGround(j.steps);
+}
+
+/** "19h 40m flying + 19h 35m layovers", or the door-to-door total when the split is unknown. */
+function timeText(j: Journey) {
+  const t = timeSplit(j);
+  if (!t) return `${duration(j.minutes)} total`;
+  return t.ground > 0 ? `${duration(t.flying)} flying + ${duration(t.ground)} layovers` : `${duration(t.flying)} flying`;
+}
+
 /** Airlines across a set of tickets, in order, once each. */
 export function airlinesOf(flights: FlightOffer[]): Carrier[] {
   const out: Carrier[] = [];
@@ -146,8 +159,10 @@ function JourneyLine({ j }: { j: Journey }) {
         <span className="font-mono font-semibold text-foreground">
           {j.from}–{j.to}
         </span>{" "}
-        <span className="font-semibold text-foreground sm:hidden"> · {duration(j.minutes)} total</span> · {j.how}
+        · {j.how}
       </div>
+      {/* Phones have no time column on the right: flying and layover time get their own line. */}
+      <div className="text-xs font-semibold text-foreground sm:hidden">{timeText(j)}</div>
     </div>
   );
 }
@@ -211,18 +226,25 @@ export function OptionRow({
         </span>
         <span className="flex items-center gap-3 self-start sm:gap-5">
           <span className="hidden text-right text-sm tabular-nums text-muted-foreground sm:block">
-            {journeys.length > 1 ? (
-              journeys.map((j, i) => (
-                <span key={i} className="block leading-7">
-                  {duration(j.minutes)}
+            {journeys.map((j, i) => {
+              const t = timeSplit(j);
+              // Two short lines per journey, the same height as its line of times on the left.
+              return t ? (
+                <span key={i} className="flex h-7 flex-col justify-center whitespace-nowrap">
+                  <span className="text-[13px] leading-[14px]">
+                    <span className="font-semibold text-foreground">{duration(t.flying)}</span> flying
+                  </span>
+                  <span className="text-[11px] leading-[13px]">
+                    {t.ground > 0 ? `+ ${duration(t.ground)} layovers` : "no layovers"}
+                  </span>
                 </span>
-              ))
-            ) : (
-              <>
-                <span className="block leading-7">{duration(total)}</span>
-                <span className="block text-[11px] leading-3">total</span>
-              </>
-            )}
+              ) : (
+                <span key={i} className="block leading-7">
+                  {duration(journeys.length > 1 ? j.minutes : total)}
+                  {journeys.length === 1 && <span className="ml-1 text-[11px]">total</span>}
+                </span>
+              );
+            })}
           </span>
           <span className="text-right">
             <span className="block font-mono text-xl font-bold tabular-nums">{money(price, currency)}</span>

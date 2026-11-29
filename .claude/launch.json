@@ -1,0 +1,41 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd backend && python3 -m uvicorn app.main:app --reload --port 8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "frontend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd frontend && npm run dev"
+      ],
+      "port": 3000
+    },
+    {
+      "name": "backend-mock",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd backend && SPLICER_DOTENV=0 SPLICER_STORE_PATH=:memory: python3 -m uvicorn app.main:app --port 8001"
+      ],
+      "port": 8001
+    },
+    {
+      "name": "frontend-mock",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": [
+        "-c",
+        "cd frontend && BACKEND_URL=http://127.0.0.1:8001 NEXT_DIST_DIR=.next-mock npx next dev -p 3001"
+      ],
+      "port": 3001
+    }
+  ]
+}

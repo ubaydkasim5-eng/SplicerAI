@@ -9,6 +9,7 @@ import { RiskBadge } from "@/components/risk-badge";
 import { SellerCheck } from "@/components/seller-check";
 import { UnlockPanel } from "@/components/unlock-panel";
 import { cn, duration, money, stay } from "@/lib/utils";
+import { airAndGround, timeline } from "@/lib/timeline";
 import type { FlightOffer, Itinerary } from "@/lib/types";
 
 export function DirectCard({ flight, oneWayOnly }: { flight: FlightOffer; oneWayOnly?: boolean }) {
@@ -61,6 +62,12 @@ export function ItineraryCard({
         : "text-risk-medium";
   const [leg1, leg2] = it.legs;
   const stopover = it.stop_nights >= 1;
+  const time = airAndGround(
+    timeline([
+      { flight: leg1, ticket: "t1" },
+      { flight: it.legs[it.legs.length - 1], ticket: "t2" },
+    ]).steps,
+  );
 
   return (
     <article
@@ -118,7 +125,7 @@ export function ItineraryCard({
               aria-expanded={details}
               className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-foreground"
             >
-              {duration(it.total_duration_minutes)} door to door · trip details
+              {duration(time.flying)} flying + {duration(time.ground)} layovers · trip details
               <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", details && "rotate-180")} aria-hidden />
             </button>
             {details && (

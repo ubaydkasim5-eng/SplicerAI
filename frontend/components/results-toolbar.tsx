@@ -10,7 +10,11 @@ import type { Carrier } from "@/lib/types";
 export interface Facets {
   price: number;
   currency: string;
+  /** Door to door (used for sorting by speed). */
   minutes: number;
+  /** Time in the air, and time on the ground between flights, across the whole trip. */
+  flying?: number;
+  ground?: number;
   /** Risk score, 0-100: higher is safer. */
   safety: number;
   /** Airport-local ISO time the trip starts. */
@@ -209,7 +213,21 @@ export function ResultsToolbar({
                 {money(t.f.price, t.f.currency)}
               </span>
               <span className={cn("block text-[11px]", on ? "text-white/60" : "text-muted-foreground")}>
-                {duration(t.f.minutes)} · {t.f.kind.toLowerCase()}
+                {t.f.flying != null && t.f.ground != null ? (
+                  <>
+                    <span className="block">
+                      <span className={cn("font-semibold", on ? "text-white" : "text-foreground")}>{duration(t.f.flying)}</span>{" "}
+                      flying
+                    </span>
+                    <span className="block">
+                      {t.f.ground > 0 ? `+ ${duration(t.f.ground)} layovers` : "no layovers"} · {t.f.kind.toLowerCase()}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    {duration(t.f.minutes)} · {t.f.kind.toLowerCase()}
+                  </>
+                )}
               </span>
               {on && <span className="absolute inset-x-0 bottom-0 h-0.5 bg-brand" />}
             </button>

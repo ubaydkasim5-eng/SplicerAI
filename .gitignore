@@ -6,6 +6,7 @@ __pycache__/
 .env.local
 node_modules/
 .next/
+.next-mock/
 .DS_Store
 *.tsbuildinfo
 backend/data/

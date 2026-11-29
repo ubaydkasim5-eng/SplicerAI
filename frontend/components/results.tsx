@@ -11,7 +11,7 @@ import { OptionRow, Tag, airlinesOf, type Journey } from "@/components/option-ro
 import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results-toolbar";
 import { SellerCheck } from "@/components/seller-check";
 import { cn, duration, localTime, money, stay } from "@/lib/utils";
-import { timeline } from "@/lib/timeline";
+import { airAndGround, timeline } from "@/lib/timeline";
 import type {
   Airport,
   BookingLink,
@@ -96,6 +96,7 @@ function facets(r: Row): Facets {
       price: f.price,
       currency: f.currency,
       minutes: f.duration_minutes,
+      ...airAndGround(timeline([{ flight: f, ticket: "one" }]).steps),
       safety: 100,
       departs: f.departs_local,
       arrives: f.arrives_local,
@@ -110,6 +111,12 @@ function facets(r: Row): Facets {
     price: it.spliced_price,
     currency: it.currency,
     minutes: it.total_duration_minutes,
+    ...airAndGround(
+      timeline([
+        { flight: it.legs[0], ticket: "t1" },
+        { flight: it.legs[it.legs.length - 1], ticket: "t2" },
+      ]).steps,
+    ),
     safety: it.risk.safety * 10,
     departs: it.legs[0].departs_local,
     arrives: it.legs[it.legs.length - 1].arrives_local,

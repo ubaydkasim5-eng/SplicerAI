@@ -11,7 +11,7 @@ import { ResultsToolbar, useSortFilter, type Facets } from "@/components/results
 import { RiskBadge } from "@/components/risk-badge";
 import { RiskConsent } from "@/components/risk-consent";
 import { cn, duration, money, stay } from "@/lib/utils";
-import { timeline } from "@/lib/timeline";
+import { sumAirAndGround, timeline } from "@/lib/timeline";
 import type { BookingLink, RoundTripSplice, TripFare } from "@/lib/types";
 
 const minutes = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 60000);
@@ -65,6 +65,7 @@ function rtFacets(r: RtRow): Facets {
     currency: r.kind === "regular" ? r.fare.currency : r.s.currency,
     // Door to door both ways, including any change of tickets.
     minutes: j[0].minutes + j[1].minutes,
+    ...sumAirAndGround(j.map((x) => x.steps)),
     safety: r.kind === "regular" ? 100 : r.s.risk.score,
     departs: j[0].departs,
     arrives: j[0].arrives,
