@@ -735,7 +735,7 @@ class SplicerEngine:
         regular = "the regular round-trip ticket" if kind == "round_trip" else "two regular one-way tickets"
         if "split" in (out_kind, back_kind) and baseline - best_total - fees > (min_after if gate else 0):
             summary.verdict = "split"
-            summary.message = (f"Splitting saves {money(baseline - best_total)} on the whole trip "
+            summary.message = (f"Splicing saves {money(baseline - best_total)} on the whole trip "
                                f"against {regular} at {money(baseline)}.")
         else:
             summary.verdict = kind

@@ -55,7 +55,7 @@ export function TripVerdict({
 
   const title =
     trip.verdict === "split"
-      ? `Splitting saves ${money(trip.savings, cur)} on the whole trip`
+      ? `Splicing saves ${money(trip.savings, cur)} on the whole trip`
       : trip.verdict === "round_trip"
         ? "Book the regular round trip"
         : trip.verdict === "one_ways"
@@ -86,7 +86,7 @@ export function TripVerdict({
           <h2 id="trip-verdict" className="mt-3 font-display text-2xl font-bold tracking-tight sm:text-3xl">
             {splitWins ? (
               <>
-                Splitting saves <span className="text-brand">{money(net, cur)}</span> on the whole trip
+                Splicing saves <span className="text-brand">{money(net, cur)}</span> on the whole trip
                 {trip.fees > 0 ? " after fees" : ""}
               </>
             ) : (
